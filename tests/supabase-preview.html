@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Supabase preview</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #05080d; color: #ddd; font: 13px system-ui, sans-serif; }
+  .bar { display: flex; gap: 8px; align-items: center; padding: 6px 10px; background: #111923; }
+  .bar button { background: #1e2b3c; color: #eee; border: 1px solid #2c3d52; padding: 4px 10px; cursor: pointer; }
+  iframe { width: 100%; height: calc(100% - 38px); border: 0; display: block; }
+</style>
+</head>
+<body>
+<!-- Dev tool: the full game against an in-memory Supabase with a few sample players.
+     Nothing here talks to a real project. Uses separate (debug) storage. -->
+<div class="bar">
+  <b>Supabase preview</b>
+  <button id="signIn" type="button">Simulate clicking the email link</button>
+  <button id="reset" type="button">Reset (signed out)</button>
+  <span id="info"></span>
+</div>
+<iframe id="game" title="Game"></iframe>
+<script src="fake-supabase.js"></script>
+<script>
+  const players = [['u1', 'TenZ fan', 31500], ['u2', 'clickgod', 28800], ['u3', 'Ace', 24100], ['u4', null, 19950], ['u5', 'lowsens.', 17200]];
+  function boot(signedIn) {
+    const fake = makeFakeSupabase({
+      signedIn,
+      providers: { google: true, discord: true },
+      meta: { full_name: 'Zaid Player', avatar_url: '' },
+      scores: players.flatMap(([id, , sc]) => [
+        { user_id: id, board: '1w6ts', score: sc, accuracy: 0.92 },
+        { user_id: id, board: 'smoothbot', score: Math.round(sc / 3), accuracy: 0.8 },
+      ]),
+    });
+    players.forEach(([id, name]) => { if (name) fake.T.profiles.push({ id, display_name: name }); });
+    window.__vatFakeSupabase = fake.client;
+    window.fake = fake;
+    document.getElementById('game').src = '../index.html?debug&sbfake&t=' + Date.now();
+  }
+  document.getElementById('signIn').onclick = () => window.fake.client.auth._signIn();
+  document.getElementById('reset').onclick = () => boot(false);
+  boot(false);
+</script>
+</body>
+</html>

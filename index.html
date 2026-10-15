@@ -1,0 +1,589 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Valo Aim Trainer</title>
+  <meta name="description" content="A Valorant aim trainer in your browser: 40+ scenarios, Valorant movement and guns, ranks from Iron to Radiant, and a coach after every run.">
+  <meta name="theme-color" content="#0b1118">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 1l15 15-15 15L1 16z' fill='%23ff4655'/%3E%3Ccircle cx='16' cy='16' r='6' fill='none' stroke='white' stroke-width='2.5'/%3E%3Ccircle cx='16' cy='16' r='1.8' fill='white'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=Kanit:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=65">
+</head>
+<body>
+  <div id="boot" role="status" aria-live="polite">
+    <div class="boot-inner">
+      <div class="boot-mark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/></svg></div>
+      <div class="boot-name">VALO<b>AIM</b><small>Trainer</small></div>
+      <div class="boot-bar"><i></i></div>
+      <p class="boot-msg">Loading the range…</p>
+      <div class="boot-err hidden"><h2>Couldn’t start the trainer</h2><p id="bootErrMsg"></p><button type="button" class="btn primary" onclick="location.reload()">RELOAD</button></div>
+    </div>
+  </div>
+  <script>
+    // Boot guard: if anything fails before the game finishes loading, say so instead of a blank page.
+    (function () {
+      function fail(msg) {
+        var b = document.getElementById('boot');
+        if (!b || window.__vatBooted) return;
+        b.classList.add('failed');
+        b.querySelector('.boot-err').classList.remove('hidden');
+        document.getElementById('bootErrMsg').textContent = msg;
+      }
+      window.__vatBoot = { fail: fail };
+      window.addEventListener('error', function (e) {
+        if (!window.__vatBooted) fail('Something went wrong while loading (' + (e.message || 'unknown error') + '). Reload the page to try again.');
+      });
+      setTimeout(function () { if (!window.__vatBooted) fail('Loading is taking too long. Check your internet connection, then reload.'); }, 20000);
+    })();
+  </script>
+  <canvas id="game"></canvas>
+
+  <!-- SVG icon sprite -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="currentColor"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></symbol>
+      <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M3 5l1.5 1.5L7 4M3 11l1.5 1.5L7 10M3 17l1.5 1.5L7 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-fire" viewBox="0 0 24 24"><path d="M12 2c1 4 5 6 5 11a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3-1-3 0-6 1-9.5z" fill="currentColor"/></symbol>
+      <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-cat-Clicking" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.5" fill="currentColor"/></symbol>
+      <symbol id="i-cat-Dynamic" viewBox="0 0 24 24"><circle cx="15" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 8h6M3 12h5M2 16h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-cat-Reactive" viewBox="0 0 24 24"><path d="M13 2L4 14h7l-1 8 9-12h-7z" fill="currentColor"/></symbol>
+      <symbol id="i-cat-Tracking" viewBox="0 0 24 24"><path d="M2 14c3 0 3-6 6-6s3 8 6 8 3-6 6-6h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+      <symbol id="i-cat-Custom" viewBox="0 0 24 24"><path d="M4 20l4.5-1 10-10-3.5-3.5-10 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l3.5 3.5" stroke="currentColor" stroke-width="2"/></symbol>
+      <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20l4.5-1 10-10-3.5-3.5-10 10z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M13.5 6.5l3.5 3.5" stroke="currentColor" stroke-width="2"/></symbol>
+      <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 2l2.2 6.3L20.5 10l-6.3 2.2L12 18.5l-2.2-6.3L3.5 10l6.3-1.7z" fill="currentColor"/><path d="M19 15l.9 2.1 2.1.9-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z" fill="currentColor"/></symbol>
+      <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M7 4h10v5a5 5 0 0 1-10 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M7 6H4v1a3 3 0 0 0 3 3M17 6h3v1a3 3 0 0 1-3 3M12 14v3M8 20h8M9 20l1-3h4l1 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+      <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3.5 10h17M8 3v4M16 3v4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="15" r="2" fill="currentColor"/></symbol>
+      <symbol id="i-cat-Switching" viewBox="0 0 24 24"><path d="M3 7h13l-3-3M21 17H8l3 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    </defs>
+  </svg>
+
+  <!-- ============================================================ HUD -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <div class="hud-timer">
+        <div id="hudTime">60.0</div>
+        <div class="hud-timebar"><i id="hudTimeBar"></i></div>
+      </div>
+      <div id="hudScore">0</div>
+      <div id="hudPace"></div>
+    </div>
+    <div class="hud-left">
+      <div><span>Accuracy</span><b id="hudAcc">-</b></div>
+      <div><span>Kills</span><b id="hudKills">0</b></div>
+      <div><span>KPS</span><b id="hudKps">0.00</b></div>
+      <div id="hudDmgRow"><span>Damage</span><b id="hudDmg">0</b></div>
+      <div id="hudAmmoRow" class="hidden"><span>Ammo</span><b id="hudAmmo">25/25</b></div>
+    </div>
+    <div class="hud-right">
+      <div id="hudScenario">-</div>
+      <div id="hudPlaylist"></div>
+      <div id="hudPb"></div>
+    </div>
+    <div id="hudInfo"><span id="hudFps">0 FPS</span> · <span id="hudRaw">raw input ?</span> · <kbd>WASD</kbd> move · <kbd>Space</kbd> jump · <kbd>R</kbd> restart · <kbd>Esc</kbd> pause</div>
+    <canvas id="crosshair"></canvas>
+    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <div id="hudPops"></div>
+    <div id="hudFlash"></div>
+    <div id="countdown"></div>
+  </div>
+
+  <!-- ============================================================ MENU -->
+  <div id="menu" class="overlay menu">
+    <div class="menu-bg" aria-hidden="true"><span>AIM</span></div>
+    <aside class="side">
+      <div class="logo">
+        <span class="logo-mark"><svg><use href="#i-target"/></svg></span>
+        <span class="logo-text">VALO<b>AIM</b><small>trainer</small></span>
+      </div>
+      <nav id="nav">
+        <button data-view="scenarios" class="active"><svg><use href="#i-target"/></svg><span>Scenarios</span></button>
+        <button data-view="playlists"><svg><use href="#i-list"/></svg><span>Playlists</span></button>
+        <button data-view="create"><svg><use href="#i-edit"/></svg><span>Create</span></button>
+        <button data-view="stats"><svg><use href="#i-chart"/></svg><span>Stats</span></button>
+        <button data-view="leaderboard" id="navBoard" class="hidden"><svg><use href="#i-trophy"/></svg><span>Leaderboard</span></button>
+        <button data-view="settings"><svg><use href="#i-gear"/></svg><span>Settings</span></button>
+      </nav>
+      <div class="side-foot">
+        <div class="pcard">
+          <button class="account off" id="account" type="button"></button>
+          <div class="streak" id="sideStreak"></div>
+          <button class="setup" id="sideSens" type="button"></button>
+        </div>
+        <div class="side-links"><button type="button" id="langBtn" class="lang-btn" translate="no">ไทย</button><button type="button" id="helpBtn">Shortcuts</button><button type="button" id="newsBtn">What’s new</button><span id="appVersion"></span></div>
+        <p class="fan">Fan-made trainer. Not affiliated with Riot Games.</p>
+      </div>
+    </aside>
+
+    <main class="content">
+      <div id="notice" class="notice hidden"></div>
+      <div id="rawNotice" class="notice hidden">Last session your browser didn’t give raw mouse input, so Windows mouse acceleration may have changed your aim. Use Chrome or Edge on desktop, or turn off “Enhance pointer precision” (steps in Settings → Mouse).</div>
+
+      <!-- Scenarios -->
+      <section id="view-scenarios" class="view">
+        <div class="stage">
+          <p class="eyebrow">Valorant aim trainer · in your browser</p>
+          <h1>Sharpen every <em>flick</em></h1>
+          <p class="stage-sub">40 scenarios, Valorant movement and spray, ranks from Iron to Radiant, and a coach that finds your weak spots.</p>
+          <div class="stage-actions">
+            <button class="btn primary big" id="stagePlay"><svg><use href="#i-play"/></svg>QUICK PLAY</button>
+            <button class="btn ghost big" id="stageRoutine">TODAY’S ROUTINE</button>
+          </div>
+        </div>
+        <div class="daily" id="dailyCard"></div>
+        <div class="hero" id="detail"></div>
+        <div class="toolbar">
+          <label class="search"><svg><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search scenarios…" autocomplete="off"></label>
+          <div id="catChips" class="chips"></div>
+          <label class="sort">Sort
+            <select id="sortSel">
+              <option value="default">Recommended</option>
+              <option value="name">Name</option>
+              <option value="pb">High score</option>
+              <option value="plays">Most played</option>
+              <option value="recent">Recently played</option>
+            </select>
+          </label>
+        </div>
+        <div id="scenarioRows" class="cards"></div>
+      </section>
+
+      <!-- Playlists -->
+      <section id="view-playlists" class="view hidden">
+        <header class="view-head">
+          <div><p class="eyebrow">Routines</p><h1>Playlists</h1></div>
+          <p class="hint">Scenarios run back to back. Press <kbd>Enter</kbd> on the results screen for the next one — you get a summary at the end.</p>
+        </header>
+        <div id="routineCard" class="routine"></div>
+        <div id="myPlaylists" class="my-pl"></div>
+        <p class="eyebrow pl-section">Featured playlists</p>
+        <div id="playlistList" class="pl-grid"></div>
+      </section>
+
+      <!-- Stats -->
+      <!-- Create (scenario editor) -->
+      <section id="view-create" class="view hidden">
+        <header class="view-head">
+          <div><p class="eyebrow">Scenario editor</p><h1>Create</h1></div>
+          <p class="hint">Build a scenario, watch the live preview, then play it or share it as a code. Saved scenarios appear under Custom in Scenarios.</p>
+        </header>
+        <div class="create-layout">
+          <div class="create-form" id="createForm">
+            <div class="panel">
+              <h3>Basics</h3>
+              <div class="field"><span>Name</span><input type="text" id="cName" data-c="name" maxlength="40" autocomplete="off"></div>
+              <div class="field"><span>Weapon</span>
+                <select data-c="weapon" id="cWeapon">
+                  <option value="click">Hitscan (click)</option>
+                  <option value="beam">Beam (tracking)</option>
+                  <option value="vandal">Vandal</option>
+                  <option value="sheriff">Sheriff</option>
+                  <option value="operator">Operator</option>
+                  <option value="phantom">Phantom</option>
+                </select>
+              </div>
+              <div class="field"><span>Duration <output data-cout="duration"></output></span><input type="range" min="15" max="120" step="15" data-c="duration" id="cDuration"></div>
+            </div>
+            <div class="panel">
+              <h3>Targets</h3>
+              <div class="field" data-crow="kind"><span>Type</span>
+                <select data-c="kind" id="cKind"><option value="sphere">Spheres</option><option value="bot">Bots (with heads)</option></select>
+              </div>
+              <div class="field" data-crow="count"><span>Count <output data-cout="count"></output></span><input type="range" min="1" max="8" step="1" data-c="count" id="cCount"></div>
+              <div class="field" data-crow="size"><span>Size <output data-cout="size"></output></span><input type="range" min="0.1" max="1" step="0.01" data-c="size" id="cSize"></div>
+              <div class="field" data-crow="tough"><span>To kill <output data-cout="tough"></output></span><input type="range" min="0" max="10" step="1" data-c="tough" id="cTough"></div>
+              <div class="field"><span>Lifetime <output data-cout="life"></output></span><input type="range" min="0" max="3" step="0.1" data-c="life" id="cLife"></div>
+            </div>
+            <div class="panel">
+              <h3>Spawning</h3>
+              <div class="field"><span>Pattern</span>
+                <select data-c="spawn" id="cSpawn">
+                  <option value="wall">On a wall</option>
+                  <option value="arc">Wide arc</option>
+                  <option value="around">All around you</option>
+                  <option value="ground">On the ground</option>
+                  <option value="grid">Grid (tile frenzy)</option>
+                  <option value="near">Micro-flicks (near the last one)</option>
+                  <option value="peek">Peek from cover (crosshair placement)</option>
+                </select>
+              </div>
+              <p class="hint hidden" id="peekNote">Bots swing out from behind boxes one at a time. Spread adds boxes (3–5), Distance pushes them back, Max speed is how fast they peek and Lifetime how long they stay out.</p>
+              <div class="field"><span>Distance <output data-cout="dist"></output></span><input type="range" min="5" max="28" step="1" data-c="dist" id="cDist"></div>
+              <div class="field" data-crow="spread"><span>Spread <output data-cout="spread"></output></span><input type="range" min="1" max="10" step="1" data-c="spread" id="cSpread"></div>
+              <div class="field"><span>Respawn</span>
+                <select data-c="respawn" id="cRespawn"><option value="instant">One at a time</option><option value="wave">In waves</option></select>
+              </div>
+              <div class="field"><span>Respawn delay <output data-cout="delay"></output></span><input type="range" min="0" max="1.5" step="0.1" data-c="delay" id="cDelay"></div>
+            </div>
+            <div class="panel">
+              <h3>Movement</h3>
+              <div class="field" data-crow="move"><span>Movement</span>
+                <select data-c="move" id="cMove">
+                  <option value="none">Static</option>
+                  <option value="strafe">Strafe (A-D)</option>
+                  <option value="bounce">Bounce</option>
+                  <option value="air">Float in 3D</option>
+                </select>
+              </div>
+              <div class="field" data-crow="speed"><span>Max speed <output data-cout="speed"></output></span><input type="range" min="0.5" max="7" step="0.1" data-c="speed" id="cSpeed"></div>
+              <div class="field" data-crow="change"><span>Direction change <output data-cout="change"></output></span><input type="range" min="0.2" max="2" step="0.1" data-c="change" id="cChange"></div>
+            </div>
+          </div>
+          <aside class="create-side">
+            <div class="preview"><canvas id="createPreview"></canvas><span class="eyebrow">Live preview</span></div>
+            <div class="panel">
+              <p class="eyebrow" id="createTitle">New scenario</p>
+              <p class="create-desc" id="createDesc"></p>
+              <div class="create-btns">
+                <button id="cPlay" class="btn primary"><svg><use href="#i-play"/></svg>SAVE &amp; PLAY</button>
+                <button id="cSave" class="btn">SAVE</button>
+              </div>
+              <button id="cPublish" class="btn small outline hidden" type="button">PUBLISH TO COMMUNITY</button>
+              <div class="create-btns">
+                <button id="cShare" class="btn small ghost">Copy share code</button>
+                <button id="cNew" class="btn small ghost">New</button>
+                <button id="cDelete" class="btn small ghost danger hidden">Delete</button>
+              </div>
+              <div class="ch-import">
+                <input id="cCode" type="text" placeholder="Paste a scenario code (VAIM1.…)" autocomplete="off" spellcheck="false" aria-label="Scenario code">
+                <button id="cImport" class="btn small primary">Import</button>
+              </div>
+            </div>
+            <div class="panel"><h3>Your scenarios</h3><div id="customList" class="custom-list"></div></div>
+          </aside>
+        </div>
+        <section class="community hidden" id="communitySec">
+          <div class="view-head comm-head">
+            <div><p class="eyebrow">Workshop</p><h2>Community scenarios</h2></div>
+            <div class="comm-tools">
+              <input id="commSearch" type="search" placeholder="Search name or author…" autocomplete="off" aria-label="Search community scenarios">
+              <select id="commSort" aria-label="Sort"><option value="new">Newest</option><option value="popular">Most played</option></select>
+              <button class="btn small ghost" id="commRefresh" type="button">Refresh</button>
+            </div>
+          </div>
+          <div id="communityList" class="comm-grid"></div>
+        </section>
+      </section>
+
+      <section id="view-leaderboard" class="view hidden">
+        <header class="view-head">
+          <div><p class="eyebrow">Compete</p><h1>Leaderboard</h1></div>
+          <p class="hint">Best score per player. Only Normal difficulty at the scenario’s own length and your real sensitivity counts.</p>
+        </header>
+        <div class="panel table-panel">
+          <div class="panel-head board-head">
+            <select id="boardSelect" aria-label="Leaderboard"></select>
+            <span class="hint" id="boardNote"></span>
+            <button class="btn small ghost" id="boardRefresh" type="button">Refresh</button>
+            <button class="btn small primary" id="boardPlay" type="button"><svg><use href="#i-play"/></svg>Play this</button>
+          </div>
+          <div class="list-wrap">
+            <table class="list board">
+              <thead><tr><th class="num">#</th><th>Player</th><th class="num">Score</th><th class="num">Accuracy</th><th class="num">When</th></tr></thead>
+              <tbody id="boardRows"></tbody>
+            </table>
+          </div>
+          <p class="board-me" id="boardMe"></p>
+        </div>
+      </section>
+
+      <section id="view-stats" class="view hidden">
+        <header class="view-head">
+          <div><p class="eyebrow">Progress</p><h1>Stats</h1></div>
+        </header>
+        <div id="statsSummary" class="tiles"></div>
+        <div class="stats-charts">
+          <div class="panel radar-panel">
+            <div class="panel-head"><h3>Skill profile</h3><span class="hint">avg rank by category</span></div>
+            <div id="skillRadar"></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Runs per day</h3><span class="hint">last 14 days</span></div>
+            <div class="chart-wrap"><canvas id="activityChart"></canvas></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head"><h3>Time by category</h3><span class="hint">minutes trained</span></div>
+            <div id="catBars" class="hbars"></div>
+          </div>
+        </div>
+        <div class="panel ai-box ai-only hidden" id="aiPlanBox">
+          <div class="ai-head"><h3><svg><use href="#i-spark"/></svg>AI training plan</h3>
+            <span class="ai-actions"><button id="aiPlanStop" class="btn small ghost hidden">Stop</button><button id="aiPlanBtn" class="btn small primary ai-ask">Analyse my training</button></span></div>
+          <div id="aiPlanOut" class="ai-out"><p class="hint">Claude reads your scores, ranks, accuracy and trends across every scenario, points out your weak spots, and builds a routine you can play right away.</p></div>
+          <p class="ai-fine">Sends your score history and settings to Claude, using your Claude account.</p>
+        </div>
+        <div class="panel table-panel">
+          <div class="panel-head"><h3>All scenarios played</h3><button id="clearHistory" class="btn small ghost danger">Clear all stats</button></div>
+          <div class="list-wrap">
+            <table class="list">
+              <thead><tr><th>Scenario</th><th>Rank</th><th class="num">Plays</th><th class="num">High score</th><th class="num">Avg (last 10)</th><th class="num">Last played</th></tr></thead>
+              <tbody id="statsRows"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section id="view-settings" class="view hidden">
+        <header class="view-head">
+          <div><p class="eyebrow">Configuration</p><h1>Settings</h1></div>
+          <button id="resetSettings" class="btn small ghost">Reset to defaults</button>
+        </header>
+        <div class="settings-layout">
+          <div class="stabs" id="stabs">
+            <button data-stab="mouse" class="active">Mouse</button>
+            <button data-stab="crosshair">Crosshair</button>
+            <button data-stab="game">Game</button>
+            <button data-stab="audio">Audio</button>
+            <button data-stab="account">Account</button>
+          </div>
+
+          <div class="spanel" data-spanel="mouse">
+            <div class="panel">
+              <h3>Sensitivity</h3>
+              <div class="field"><span>Sensitivity scale</span><select data-set="sensGame" id="sensGame"></select></div>
+              <div class="field"><span>Sensitivity</span><input type="number" data-set="sens" step="0.001" min="0.001"></div>
+              <div class="field"><span>Mouse DPI</span><input type="number" data-set="dpi" step="50" min="100" max="32000"></div>
+              <div class="field"><span>Sensitivity randomizer</span>
+                <select data-set="sensRandom" data-num>
+                  <option value="0">Off</option>
+                  <option value="5">±5% per run</option>
+                  <option value="10">±10% per run</option>
+                  <option value="15">±15% per run</option>
+                </select>
+              </div>
+              <p class="hint">Changes your sensitivity slightly each run so practice doesn’t go on autopilot. Small changes help most; benchmarks and the Daily Challenge always use your real sensitivity.</p>
+            </div>
+            <div class="panel sens-card">
+              <div class="big-stat"><span class="eyebrow">cm / 360°</span><b id="cm360">-</b></div>
+              <div class="big-stat"><span class="eyebrow">eDPI</span><b id="edpi">-</b></div>
+              <div class="equiv" id="sensEquiv"></div>
+              <div class="raw-status" id="rawStatus"></div>
+            </div>
+            <div class="panel sf-entry">
+              <h3>Sensitivity finder</h3>
+              <p class="hint">Not sure your sensitivity is right? Play six 15-second flick rounds at slightly lower and higher values, pick what feels better, and get a recommendation. About two minutes.</p>
+              <button id="sfOpen" class="btn primary"><svg><use href="#i-target"/></svg>FIND MY SENSITIVITY</button>
+            </div>
+            <div class="panel">
+              <h3>Without raw input</h3>
+              <div class="field"><span>Mouse input</span>
+                <select data-set="inputMode" id="inputMode">
+                  <option value="raw">Raw input (recommended)</option>
+                  <option value="os">System cursor</option>
+                </select>
+              </div>
+              <div class="field"><span>Windows pointer speed <output data-out="winSpeed"></output></span><input type="range" min="1" max="11" step="1" data-set="winSpeed" id="winSpeed"></div>
+              <div class="field"><span>Fine-tune <output data-out="inputScale"></output></span><input type="range" min="0.25" max="2" step="0.05" data-set="inputScale" id="inputScale"></div>
+              <p class="hint">These apply only when raw input is off: in browsers that don't support it (Firefox, Safari) or when you pick System cursor. Set the pointer speed to match Windows Settings → Mouse → Mouse pointer speed (the middle notch is 6/11), and the trainer divides it back out so your sensitivity matches Valorant. Use Fine-tune if it still feels off, for example with display scaling. "Enhance pointer precision" is acceleration and can't be corrected, so turn it off.</p>
+            </div>
+          </div>
+
+          <div class="spanel hidden" data-spanel="crosshair">
+            <div class="panel ch-panel">
+              <div class="ch-preview"><canvas id="chPreview"></canvas></div>
+              <div class="ch-import">
+                <input id="chCode" type="text" placeholder="Paste Valorant crosshair code (0;P;…)" autocomplete="off" spellcheck="false">
+                <button id="chImport" class="btn small primary">Import</button>
+              </div>
+              <p class="hint">Sizes are in screen pixels, like Valorant. Movement and firing error are ignored (the trainer has no spread).</p>
+            </div>
+            <div class="panel">
+              <h3>General</h3>
+              <div class="field"><span>Color</span><input type="color" data-set="ch.color"></div>
+              <div class="field"><span>Outlines</span><label class="toggle"><input type="checkbox" data-set="ch.outline"><i></i></label></div>
+              <div class="field"><span>Outline opacity <output data-out="ch.outlineOpacity"></output></span><input type="range" min="0" max="1" step="0.05" data-set="ch.outlineOpacity"></div>
+              <div class="field"><span>Outline thickness <output data-out="ch.outlineThickness"></output></span><input type="range" min="1" max="6" step="1" data-set="ch.outlineThickness"></div>
+              <div class="field"><span>Center dot</span><label class="toggle"><input type="checkbox" data-set="ch.dot"><i></i></label></div>
+              <div class="field"><span>Dot opacity <output data-out="ch.dotOpacity"></output></span><input type="range" min="0" max="1" step="0.05" data-set="ch.dotOpacity"></div>
+              <div class="field"><span>Dot thickness <output data-out="ch.dotSize"></output></span><input type="range" min="1" max="6" step="1" data-set="ch.dotSize"></div>
+            </div>
+            <div class="panel">
+              <h3>Inner lines</h3>
+              <div class="field"><span>Show</span><label class="toggle"><input type="checkbox" data-set="ch.lines"><i></i></label></div>
+              <div class="field"><span>Opacity <output data-out="ch.opacity"></output></span><input type="range" min="0" max="1" step="0.05" data-set="ch.opacity"></div>
+              <div class="field"><span>Length <output data-out="ch.length"></output></span><input type="range" min="0" max="20" step="1" data-set="ch.length"></div>
+              <div class="field"><span>Thickness <output data-out="ch.thickness"></output></span><input type="range" min="0" max="10" step="1" data-set="ch.thickness"></div>
+              <div class="field"><span>Offset <output data-out="ch.gap"></output></span><input type="range" min="0" max="20" step="1" data-set="ch.gap"></div>
+              <h3>Outer lines</h3>
+              <div class="field"><span>Show</span><label class="toggle"><input type="checkbox" data-set="ch.outer"><i></i></label></div>
+              <div class="field"><span>Opacity <output data-out="ch.outerOpacity"></output></span><input type="range" min="0" max="1" step="0.05" data-set="ch.outerOpacity"></div>
+              <div class="field"><span>Length <output data-out="ch.outerLength"></output></span><input type="range" min="0" max="10" step="1" data-set="ch.outerLength"></div>
+              <div class="field"><span>Thickness <output data-out="ch.outerThickness"></output></span><input type="range" min="0" max="10" step="1" data-set="ch.outerThickness"></div>
+              <div class="field"><span>Offset <output data-out="ch.outerGap"></output></span><input type="range" min="0" max="40" step="1" data-set="ch.outerGap"></div>
+            </div>
+          </div>
+
+          <div class="spanel hidden" data-spanel="game">
+            <div class="panel">
+              <h3>View</h3>
+              <div class="field"><span>Language</span>
+                <select data-set="lang"><option value="en">English</option><option value="th">ไทย (Thai)</option></select>
+              </div>
+              <div class="field"><span>Horizontal FOV <output data-out="fov"></output></span><input type="range" min="70" max="130" step="1" data-set="fov"></div>
+              <div class="field"><span>Map theme</span><select data-set="theme" id="themeSelect"></select></div>
+              <div class="field"><span>Render quality</span>
+                <select data-set="quality" id="qualitySel">
+                  <option value="high">High (sharpest)</option>
+                  <option value="balanced">Balanced</option>
+                  <option value="performance">Performance (most FPS)</option>
+                </select>
+              </div>
+              <div class="field"><span>Target color</span><input type="color" data-set="targetColor"></div>
+              <div class="field"><span>Target size <output data-out="targetScale"></output></span><input type="range" min="0.5" max="1.5" step="0.05" data-set="targetScale"></div>
+              <div class="field"><span>Health bars</span><label class="toggle"><input type="checkbox" data-set="healthBars"><i></i></label></div>
+              <div class="field"><span>Show beam</span><label class="toggle"><input type="checkbox" data-set="beamVisual"><i></i></label></div>
+            </div>
+            <div class="panel">
+              <h3>Runs</h3>
+              <div class="field"><span>Duration</span>
+                <select data-set="durationOverride" data-num>
+                  <option value="0">Scenario default</option>
+                  <option value="30">30 s</option>
+                  <option value="60">60 s</option>
+                  <option value="90">90 s</option>
+                  <option value="120">120 s</option>
+                </select>
+              </div>
+              <div class="field"><span>Daily goal</span>
+                <select data-set="dailyGoal" data-num>
+                  <option value="5">5 min</option>
+                  <option value="10">10 min</option>
+                  <option value="15">15 min</option>
+                  <option value="20">20 min</option>
+                  <option value="30">30 min</option>
+                </select>
+              </div>
+              <div class="field"><span>Countdown</span>
+                <select data-set="countdown" data-num>
+                  <option value="0">Off</option>
+                  <option value="1">1 s</option>
+                  <option value="3">3 s</option>
+                </select>
+              </div>
+              <div class="field"><span>WASD movement</span><label class="toggle"><input type="checkbox" data-set="movement"><i></i></label></div>
+              <div class="field"><span>Movement inaccuracy</span><label class="toggle"><input type="checkbox" data-set="moveError"><i></i></label></div>
+              <p class="hint">Like Valorant: Valorant guns (Vandal, Phantom, Sheriff, Operator) are only accurate when you've stopped. Stop by tapping the opposite key (counter-strafing). Hitscan and beam ignore this.</p>
+              <p class="hint">Ranks scale with duration, so a 30 s run is judged against half the 60 s benchmark.</p>
+            </div>
+          </div>
+
+          <div class="spanel hidden" data-spanel="audio">
+            <div class="panel">
+              <h3>Audio</h3>
+              <div class="field"><span>Volume <output data-out="volume"></output></span><input type="range" min="0" max="1" step="0.05" data-set="volume"></div>
+              <div class="field"><span>Shot sound</span><label class="toggle"><input type="checkbox" data-set="shotSound"><i></i></label></div>
+              <div class="field"><span>Hit sound</span><label class="toggle"><input type="checkbox" data-set="hitSound"><i></i></label></div>
+              <div class="field"><span>Sound pack</span>
+                <span class="pack-row"><select data-set="hitPack">
+                  <option value="classic">Classic</option><option value="click">Click</option><option value="pop">Pop</option><option value="bell">Bell</option><option value="arcade">Arcade</option>
+                </select><button class="btn small ghost" id="hitPackTest" type="button">Test</button></span>
+              </div>
+            </div>
+          </div>
+
+          <div class="spanel hidden" data-spanel="account">
+            <div class="panel">
+              <h3>Account &amp; cloud save</h3>
+              <div id="accountStatus"></div>
+              <p class="hint">Sign-in uses your Claude account, so there’s no separate password to make or remember. Your saved data is private: only you can read it, not even the trainer’s owner.</p>
+              <button class="btn small ghost" id="setupAgain" type="button">Run first-time setup again</button>
+            </div>
+            <div class="panel">
+              <h3>Backup code</h3>
+              <p class="hint">Copies your settings, scores and custom scenarios as one code. Paste it here in another browser to move your progress. Scores are merged, never overwritten.</p>
+              <textarea id="backupText" class="backup" rows="4" spellcheck="false" placeholder="Paste a backup code here to restore it" aria-label="Backup code"></textarea>
+              <div class="backup-actions">
+                <button class="btn small primary" id="backupCopy" type="button">Copy backup code</button>
+                <button class="btn small ghost" id="backupRestore" type="button">Restore from code</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ============================================================ PAUSE -->
+  <div id="pause" class="overlay hidden">
+    <div class="card pause-card">
+      <p class="eyebrow">Paused</p>
+      <h1 id="pauseTitle">PAUSED</h1>
+      <p class="hint" id="pauseInfo"></p>
+      <div class="btn-col">
+        <button id="resumeBtn" class="btn primary"><svg><use href="#i-play"/></svg>RESUME</button>
+        <button id="restartBtn" class="btn">RESTART <kbd>R</kbd></button>
+        <button id="pauseMenuBtn" class="btn ghost">MAIN MENU</button>
+      </div>
+      <div id="fpControls" class="fp-controls hidden"></div>
+    </div>
+  </div>
+
+  <!-- ============================================================ RESULTS -->
+  <div id="results" class="overlay hidden">
+    <div class="card results-card">
+      <div class="res-top">
+        <div class="res-score">
+          <p class="eyebrow" id="resMode">-</p>
+          <h1 id="resScore">0</h1>
+          <p id="resBest" class="best"></p>
+          <div id="resXp" class="res-xp"></div>
+          <p id="resGlobal" class="res-global hidden"></p>
+        </div>
+        <div class="res-rank" id="resRank"></div>
+      </div>
+      <div id="resPlaylist" class="res-pl"></div>
+      <div id="resStats" class="res-grid"></div>
+      <div class="insights" id="resInsights">
+        <div class="shotmap-box chart-wrap" id="shotMapBox">
+          <span class="eyebrow">Shot map</span>
+          <canvas id="shotMap"></canvas>
+          <div class="legend"><span><i class="lg lg-hit"></i>Hit</span><span><i class="lg lg-miss"></i>Miss</span><span><b class="lg-avg">+</b>Average</span></div>
+          <p class="hint" id="shotMapCap"></p>
+        </div>
+        <div class="ins-box"><span class="eyebrow">Aim insights</span><ul id="insightList" class="ins-list"></ul></div>
+      </div>
+      <div class="ai-box ai-only hidden" id="aiRunBox">
+        <div class="ai-head"><span class="eyebrow"><svg><use href="#i-spark"/></svg>AI coach</span>
+          <span class="ai-actions"><button id="aiRunStop" class="btn small ghost hidden">Stop</button><button id="aiRunBtn" class="btn small primary ai-ask">Ask AI coach</button></span></div>
+        <div id="aiRunOut" class="ai-out"></div>
+        <p class="ai-fine">Sends this run’s numbers and your settings to Claude, using your Claude account.</p>
+      </div>
+      <div class="chart-box">
+        <div class="chart-head"><span class="eyebrow">Score history</span><span class="eyebrow" id="resTrend"></span></div>
+        <div class="chart-wrap"><canvas id="resChart"></canvas></div>
+      </div>
+      <input id="copyText" class="copy-text hidden" type="text" readonly aria-label="Result text to copy">
+      <div class="btn-row">
+        <button id="nextBtn" class="btn primary hidden">NEXT</button>
+        <button id="againBtn" class="btn primary">PLAY AGAIN <kbd>R</kbd></button>
+        <button id="copyBtn" class="btn ghost">COPY RESULT</button>
+        <button id="resMenuBtn" class="btn ghost">MENU <kbd>Esc</kbd></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================================================ SENSITIVITY FINDER -->
+  <div id="sensFinder" class="overlay hidden">
+    <div class="card sf-card" id="sfCard"></div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="modal" class="overlay modal-wrap hidden"><div class="card modal-card" id="modalCard" role="dialog" aria-modal="true"></div></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__vatBoot &amp;&amp; window.__vatBoot.fail('The 3D engine didn’t load. Check your internet connection, then reload.')"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+  <script src="config.js?v=65"></script>
+  <script src="i18n.js?v=65"></script>
+  <script src="scenarios.js?v=65"></script>
+  <script src="main.js?v=65"></script>
+</body>
+</html>

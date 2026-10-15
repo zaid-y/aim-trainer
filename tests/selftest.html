@@ -1,0 +1,1205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Aim Trainer Self-Test</title>
+  <style>
+    :root { --bg: #12161c; --panel: #1a2028; --ink: #eceff3; --muted: #7f8a96; --good: #3ddc84; --bad: #ff4655; --line: rgba(236,239,243,.09); }
+    body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 "Segoe UI", system-ui, sans-serif; padding: 16px; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    p { color: var(--muted); margin: 0 0 12px; }
+    button { background: #ff4655; color: #fff; border: 0; padding: 8px 18px; font: inherit; font-weight: 700; cursor: pointer; }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { margin-left: 12px; color: var(--muted); }
+    .wrap { display: grid; grid-template-columns: minmax(0, 1fr) 480px; gap: 16px; margin-top: 12px; align-items: start; }
+    @media (max-width: 1100px) { .wrap { grid-template-columns: 1fr; } }
+    iframe { width: 480px; height: 270px; border: 1px solid var(--line); background: #000; max-width: 100%; }
+    table { width: 100%; border-collapse: collapse; background: var(--panel); }
+    th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 1px; }
+    td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .pass { color: var(--good); font-weight: 700; }
+    .fail { color: var(--bad); font-weight: 700; }
+    .why { color: var(--bad); font-size: 12px; }
+    h2 { font-size: 15px; margin: 18px 0 6px; }
+    .summary { font-size: 16px; font-weight: 700; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Aim Trainer Self-Test</h1>
+  <p>Plays every scenario with a simulated player at accelerated speed and checks game rules. Needs a local server (e.g. <code>python -m http.server</code>); it uses separate storage, so your real scores are untouched.</p>
+  <button id="run">Run all tests</button><span id="status"></span>
+  <div class="summary" id="summary"></div>
+  <div class="wrap">
+    <div>
+      <h2>Scenarios</h2>
+      <table>
+        <thead><tr><th>Scenario</th><th>Result</th><th class="num">Score</th><th class="num">Human-pace</th><th class="num">Kills</th><th class="num">Acc</th><th class="num">Avg/kill</th><th class="num">Ms</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <h2>Game flow</h2>
+      <table>
+        <thead><tr><th>Check</th><th>Result</th><th>Detail</th></tr></thead>
+        <tbody id="flow"></tbody>
+      </table>
+    </div>
+    <iframe id="game" src="about:blank"></iframe>
+  </div>
+
+<script src="fake-supabase.js"></script>
+<script>
+'use strict';
+const frame = document.getElementById('game');
+const DEG = Math.PI / 180;
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let W, D, V;
+
+function setup() {
+  W = frame.contentWindow; D = W.document; V = W.__vat;
+  if (!V) throw new Error('Debug hook missing — open via a local server so the iframe is same-origin.');
+  const cv = D.getElementById('game');
+  let locked = false;
+  Object.defineProperty(D, 'pointerLockElement', { get: () => (locked ? cv : null), configurable: true });
+  cv.requestPointerLock = () => { locked = true; D.dispatchEvent(new W.Event('pointerlockchange')); return W.Promise.resolve(); };
+  D.exitPointerLock = () => { locked = false; D.dispatchEvent(new W.Event('pointerlockchange')); };
+  W.__errors = [];
+  W.addEventListener('error', (e) => W.__errors.push(String(e.message)));
+}
+// Start every run from a clean, freshly loaded game (no stale scores, no cached files).
+function reloadGame() {
+  for (const k of Object.keys(localStorage)) if (k.startsWith('vat_test_')) localStorage.removeItem(k);
+  return new Promise((resolve) => {
+    frame.addEventListener('load', resolve, { once: true });
+    frame.src = '../index.html?debug&t=' + Date.now();
+  });
+}
+const lock = (on) => (on ? D.getElementById('game').requestPointerLock() : D.exitPointerLock());
+// sliders and number fields listen for 'input', selects and checkboxes for 'change': send both
+const set = (k, v) => { const el = D.querySelector(`[data-set=${k}]`); el.value = v; el.dispatchEvent(new W.Event('input')); el.dispatchEvent(new W.Event('change')); };
+const mouse = (type, extra = {}) => D.dispatchEvent(new W.MouseEvent(type, { button: 0, ...extra }));
+const key = (type, code) => D.dispatchEvent(new W.KeyboardEvent(type, { code }));
+const step = (seconds, dt = 1 / 120) => { for (let t = 0; t < seconds; t += dt) V.update(dt, W.performance.now()); };
+const click = () => { mouse('mousedown'); mouse('mouseup'); };
+function aimAt(p) {
+  const cam = V.camera, k = V.settings.sens * 0.07 * DEG, d = p.clone().sub(cam.position);
+  const ty = Math.atan2(-d.x, -d.z), tp = Math.atan2(d.y, Math.hypot(d.x, d.z));
+  mouse('mousemove', { movementX: Math.round(-wrap(ty - cam.rotation.y) / k), movementY: Math.round(-(tp - cam.rotation.x) / k) });
+}
+const toMenu = () => { if (V.state.phase === 'results' || V.state.phase === 'starting') key('keydown', 'Escape'); else { lock(false); D.getElementById('pauseMenuBtn').click(); } };
+function start(id) {
+  D.querySelector('#nav [data-view=scenarios]').click();
+  const row = D.querySelector(`#scenarioRows [data-id="${id}"]`);
+  row.dispatchEvent(new W.MouseEvent('dblclick', { bubbles: true }));
+}
+
+function aimPoint(t, w) {
+  if (t.head && !w.beam) return t.head.getWorldPosition(new W.THREE.Vector3());
+  if (t.head) return t.body.getWorldPosition(new W.THREE.Vector3()).add(new W.THREE.Vector3(0, 0.2, 0));
+  return t.obj.position.clone();
+}
+
+// Simulated player: turns toward the target nearest the crosshair at a capped speed,
+// reacts after a delay, clicks when on target, and occasionally misclicks.
+function playScenario(id, { dt = 1 / 120, turnSpeed = 900, reaction = 0.14 } = {}) {
+  const sc = V.SCENARIOS.find((s) => s.id === id);
+  const histBefore = (JSON.parse(W.localStorage.getItem('vat_test_history') || '{}')[id] || []).length;
+  const errs0 = W.__errors.length;
+  start(id);
+  const rep = { id, fails: [], maxTargets: 0, lowest: Infinity, overlaps: 0, outside: false, nan: false };
+  if (V.state.phase !== 'running') { rep.fails.push('did not start (phase ' + V.state.phase + ')'); return rep; }
+  const w = V.run.weapon, seen = new Map();
+  let clickCd = 0, holding = false, steps = 0;
+  try {
+    while (V.state.phase === 'running' && steps++ < 100000) {
+      const cam = V.camera;
+      let best = null, bestErr = Infinity, aim = null;
+      for (const t of V.targets) {
+        const d = aimPoint(t, w).sub(cam.position);
+        const ty = Math.atan2(-d.x, -d.z), tp = Math.atan2(d.y, Math.hypot(d.x, d.z));
+        const err = Math.hypot(wrap(ty - cam.rotation.y), tp - cam.rotation.x);
+        if (err < bestErr) { bestErr = err; best = t; aim = { ty, tp, dist: d.length() }; }
+        if (!seen.has(t)) seen.set(t, V.state.gameTime);
+      }
+      if (best && V.state.gameTime - seen.get(best) >= reaction) {
+        const k = V.settings.sens * 0.07 * DEG;
+        let dy = wrap(aim.ty - cam.rotation.y), dp = aim.tp - cam.rotation.x;
+        const mag = Math.hypot(dy, dp), lim = turnSpeed * DEG * dt;
+        if (mag > lim) { dy *= lim / mag; dp *= lim / mag; }
+        const mx = Math.round(-dy / k), my = Math.round(-dp / k);
+        if (mx || my) mouse('mousemove', { movementX: mx, movementY: my });
+      }
+      if (w.fire === 'auto') {
+        if (!holding) { mouse('mousedown'); holding = true; }
+      } else if (best) {
+        clickCd -= dt;
+        const ang = Math.atan((best.head && !w.beam ? 0.17 : best.radius) / aim.dist);
+        const err = Math.hypot(wrap(aim.ty - cam.rotation.y), aim.tp - cam.rotation.x);
+        if (clickCd <= 0 && (err < ang * 0.7 || Math.random() < 0.003)) { mouse('mousedown'); mouse('mouseup'); clickCd = 0.09; }
+      }
+      V.update(dt, W.performance.now());
+
+      rep.maxTargets = Math.max(rep.maxTargets, V.targets.length);
+      for (const t of V.targets) {
+        const p = t.obj.position;
+        if (![p.x, p.y, p.z].every(Number.isFinite)) rep.nan = true;
+        rep.lowest = Math.min(rep.lowest, t.kind === 'bot' ? p.y : p.y - t.radius);
+        if (Math.abs(p.x) > 31.5 || Math.abs(p.z) > 31.5 || p.y > 23) rep.outside = true;
+      }
+      if (!sc.move) {
+        const ts = V.targets;
+        for (let i = 0; i < ts.length; i++) for (let j = i + 1; j < ts.length; j++) {
+          if (ts[i].obj.position.distanceTo(ts[j].obj.position) < ts[i].radius + ts[j].radius) rep.overlaps++;
+        }
+      }
+    }
+  } catch (e) {
+    rep.fails.push('exception: ' + e.message);
+  }
+  if (holding) mouse('mouseup');
+  const s = V.stats;
+  Object.assign(rep, {
+    score: Math.round(s.score), kills: s.kills, damage: s.damage,
+    acc: s.shots ? (s.hits / s.shots * 100).toFixed(1) + '%' : '-',
+    avgKill: s.ttk.length ? Math.round(s.ttk.reduce((a, b) => a + b, 0) / s.ttk.length * 1000) : null,
+  });
+  const histAfter = (JSON.parse(W.localStorage.getItem('vat_test_history') || '{}')[id] || []).length;
+  const errs = W.__errors.slice(errs0);
+  if (errs.length) rep.fails.push('errors: ' + errs.join('; '));
+  if (V.state.phase !== 'results') rep.fails.push('did not reach results (phase ' + V.state.phase + ')');
+  if (D.getElementById('results').classList.contains('hidden')) rep.fails.push('results screen hidden');
+  if (histAfter !== Math.min(200, histBefore + 1)) rep.fails.push(`history not saved (${histBefore} → ${histAfter})`);
+  if (!(s.kills > 0 || s.damage > 0)) rep.fails.push('no progress: 0 kills and 0 damage');
+  if (rep.score <= 0) rep.fails.push('score is 0');
+  if (rep.lowest < -0.01) rep.fails.push(`target below floor (${rep.lowest.toFixed(2)} m)`);
+  if (rep.outside) rep.fails.push('target left the arena');
+  if (rep.nan) rep.fails.push('NaN position');
+  if (rep.overlaps) rep.fails.push(`static targets overlapped (${rep.overlaps} frames)`);
+  if (rep.maxTargets > sc.targets.count) rep.fails.push(`too many targets (${rep.maxTargets} > ${sc.targets.count})`);
+  toMenu();
+  return rep;
+}
+
+// ------------------------------------------------------------- flow checks
+const FLOW = [
+  ['Sensitivity: 1000 counts at 0.4 Valorant = 28°', () => {
+    start('smoothbot');
+    const y0 = V.camera.rotation.y;
+    mouse('mousemove', { movementX: -1000, movementY: 0 });
+    const turned = (V.camera.rotation.y - y0) / DEG;
+    toMenu();
+    return [Math.abs(turned - 28) < 0.01, turned.toFixed(3) + '°'];
+  }],
+  ['Hitbox matches the visible sphere (95% hits, 105% misses)', () => {
+    const shootAt = (frac) => {
+      start('1w6ts');
+      const t = V.targets[0], cam = V.camera, k = V.settings.sens * 0.07 * DEG;
+      const toT = t.obj.position.clone().sub(cam.position);
+      const right = new W.THREE.Vector3(-toT.z, 0, toT.x).normalize();
+      const p = t.obj.position.clone().addScaledVector(right, t.radius * frac);
+      const d = p.sub(cam.position);
+      const ty = Math.atan2(-d.x, -d.z), tp = Math.atan2(d.y, Math.hypot(d.x, d.z));
+      mouse('mousemove', { movementX: Math.round(-wrap(ty - cam.rotation.y) / k), movementY: Math.round(-(tp - cam.rotation.x) / k) });
+      mouse('mousedown'); mouse('mouseup');
+      const hit = V.stats.hits === 1;
+      toMenu();
+      return hit;
+    };
+    const inner = shootAt(0.95), outer = shootAt(1.05);
+    return [inner && !outer, `95% edge: ${inner ? 'hit' : 'miss'}, 105% edge: ${outer ? 'hit' : 'miss'}`];
+  }],
+  ['Valorant crosshair code import', () => {
+    D.querySelector('#nav [data-view=settings]').click();
+    D.getElementById('chCode').value = '0;s;1;P;c;5;h;0;0t;1;0l;3;0o;2;0a;1;0f;0;1b;0;A;c;7;o;1;d;1;z;3;0b;0;1b;0';
+    D.getElementById('chImport').click();
+    const ch = V.settings.ch;
+    const ok = ch.color === '#00ffff' && ch.outline === false && ch.thickness === 1 && ch.length === 3 && ch.gap === 2
+      && ch.opacity === 1 && ch.outer === false && ch.dot === false;
+    D.getElementById('chCode').value = 'not a code';
+    D.getElementById('chImport').click();
+    const unchanged = V.settings.ch.color === '#00ffff';
+    D.getElementById('resetSettings').click();
+    set('countdown', '0');
+    return [ok && unchanged, `color ${ch.color}, len ${ch.length}, thick ${ch.thickness}, gap ${ch.gap}, outline ${ch.outline}, outer ${ch.outer}; bad code ignored: ${unchanged}`];
+  }],
+  ['Fire-rate cap (hitscan 15/s, Vandal 9.75/s)', () => {
+    const clicks = (id, n, gap) => {
+      start(id);
+      for (let i = 0; i < n; i++) { mouse('mousedown'); mouse('mouseup'); step(gap); }
+      const s = V.stats.shots;
+      toMenu();
+      return s;
+    };
+    const burst = clicks('1w6ts', 10, 0);          // 10 clicks in the same instant -> 1 shot
+    const hitscan = clicks('1w6ts', 15, 1 / 15);   // 15/s is allowed -> 15 shots
+    const vandal = clicks('valbots', 12, 1 / 12);  // 12/s on a 9.75/s gun -> fewer shots
+    return [burst === 1 && hitscan === 15 && vandal >= 5 && vandal <= 7, `burst ${burst}, hitscan@15/s ${hitscan}, vandal@12/s ${vandal}`];
+  }],
+  ['Daily Challenge gives the same targets every attempt', () => {
+    set('durationOverride', '30');
+    const attempt = () => {
+      D.querySelector('#nav [data-view=scenarios]').click();
+      D.getElementById('playDaily').click();
+      const sc = V.run.sc, pos = () => V.targets.map((t) => t.obj.position.toArray().map((v) => v.toFixed(3)).join(',')).join(' | ');
+      const first = pos();
+      aimAt(V.targets[0].head ? V.targets[0].head.getWorldPosition(new W.THREE.Vector3()) : V.targets[0].obj.position.clone());
+      click();
+      step(1.6); // respawn delays are at most ~1.4 s in any scenario
+      const after = pos(), dur = V.run.duration, want = sc.duration || 60, id = sc.id;
+      toMenu();
+      return { first, after, dur, want, id };
+    };
+    const a = attempt(), b = attempt();
+    set('durationOverride', '0');
+    const same = a.first === b.first && a.after === b.after && a.id === b.id;
+    return [same && a.dur === a.want, `${a.id}: start ${a.first === b.first ? 'same' : 'DIFFERENT'}, after a kill ${a.after === b.after ? 'same' : 'DIFFERENT'}, duration ${a.dur}s (expects ${a.want}s, ignoring the 30 s setting)`];
+  }],
+  ['Scenario editor: save, share code round-trip, play', () => {
+    D.querySelector('#nav [data-view=create]').click();
+    const setC = (id, v) => { const el = D.getElementById(id); el.value = v; el.dispatchEvent(new W.Event('input', { bubbles: true })); };
+    D.getElementById('cNew').click();
+    setC('cName', 'Test Strafers'); setC('cKind', 'bot'); setC('cWeapon', 'vandal'); setC('cCount', '2');
+    setC('cSpawn', 'ground'); setC('cMove', 'strafe'); setC('cSpeed', '4.5'); setC('cDuration', '15');
+    D.getElementById('cSave').click();
+    const saved = V.customs.length === 1 && V.SCENARIOS.some((x) => x.custom && x.name === 'Test Strafers');
+    const P = V.customs[0].p, round = JSON.stringify(V.decodeCode(V.encodeCode(P))) === JSON.stringify(P);
+    const id = V.customs[0].id;
+    const listed = !!D.querySelector(`#customList [data-cplay="${id}"]`);
+    D.querySelector('#nav [data-view=scenarios]').click();
+    const card = !!D.querySelector(`#scenarioRows [data-id="${id}"]`);
+    const r = playScenario(id);
+    const played = !r.fails.length && r.kills > 0;
+    return [saved && round && listed && card && played, `saved ${saved}, code round-trip ${round}, in editor list ${listed}, card in Scenarios ${card}, played to results ${played}${r.fails.length ? ' (' + r.fails.join('; ') + ')' : ''}`];
+  }],
+  ['Hostile share codes are clamped and never render as HTML', () => {
+    const bad = { name: '<img src=x onerror=alert(1)>Boom', count: 9999, dist: -50, size: 'huge', weapon: 'nuke', duration: 1e9, move: 'teleport', speed: 'fast' };
+    const json = JSON.stringify(bad), code = 'VAIM1.' + W.btoa(json).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const P = V.decodeCode(code);
+    const clamped = P.count === 8 && P.dist === 5 && P.weapon === 'click' && P.duration === 120 && P.move === 'none' && P.size === 0.35 && P.speed === 3;
+    D.querySelector('#nav [data-view=create]').click();
+    D.getElementById('cCode').value = code;
+    D.getElementById('cImport').click();
+    D.getElementById('cSave').click();
+    D.querySelector('#nav [data-view=scenarios]').click();
+    const noImg = !D.querySelector('#menu img');
+    let garbage = false;
+    try { V.decodeCode('VAIM1.%%%not-base64'); } catch (e) { garbage = true; }
+    return [clamped && noImg && garbage, `clamped ${clamped}, no injected <img> in the menu ${noImg}, garbage code rejected ${garbage}`];
+  }],
+  ['Aim insights tell overflicks from underflicks', () => {
+    start('microshot'); // one target, so the nearest target is always the one being flicked at
+    const t = V.targets[0], cam = V.camera;
+    const toT = t.obj.position.clone().sub(cam.position);
+    const right = new W.THREE.Vector3(-toT.z, 0, toT.x).normalize();
+    const at = (k) => t.obj.position.clone().addScaledVector(right, t.radius * k);
+    aimAt(at(-6)); step(0.4);            // settle well to the left of the target
+    aimAt(at(2.2)); click();              // sweep right, past it -> overflick
+    step(0.4);
+    aimAt(at(-6)); step(0.4);
+    aimAt(at(-2.2)); click();             // sweep right, stop short -> underflick
+    const ins = V.run.ins;
+    const ok = ins.over === 1 && ins.under === 1 && ins.shots.length === 2;
+    V.state.timeLeft = 0; step(0.01);
+    const items = D.querySelectorAll('#insightList li').length, mapShown = !D.getElementById('shotMapBox').classList.contains('hidden');
+    toMenu();
+    return [ok && items > 0 && mapShown, `over ${ins.over}, under ${ins.under}, shots mapped ${ins.shots.length}, insight items ${items}, shot map shown ${mapShown}`];
+  }],
+  ['Vandal: 3 body shots leave the bot alive, the 4th kills; 1 headshot kills', () => {
+    start('valbots');
+    const bodyPt = () => V.targets[0].body.getWorldPosition(new W.THREE.Vector3());
+    const headPt = () => V.targets[0].head.getWorldPosition(new W.THREE.Vector3());
+    const hits = [];
+    for (let i = 0; i < 4; i++) { aimAt(bodyPt()); click(); hits.push(V.stats.kills); step(0.11); }
+    step(0.4); // respawn delay
+    aimAt(headPt()); click();
+    const headKill = V.stats.kills;
+    toMenu();
+    return [hits.join(',') === '0,0,0,1' && headKill === 2, `kills after each body shot ${hits.join(',')}, after headshot ${headKill}`];
+  }],
+  ['Sixshot respawns only after the whole wave is cleared', () => {
+    start('sixshot');
+    const left = [];
+    for (let i = 0; i < 6; i++) {
+      aimAt(V.targets[0].obj.position.clone()); click(); step(0.07);
+      left.push(V.targets.length);
+    }
+    toMenu();
+    return [left.join(',') === '5,4,3,2,1,6', `targets left after each kill: ${left.join(',')}`];
+  }],
+  ['Reflex targets expire and count as missed', () => {
+    start('reflex');
+    step(0.85); // lifetime is 0.8 s
+    const expired = V.stats.expired, gone = V.targets.length === 0;
+    let back = false;
+    for (let t = 0; t < 1 && !back; t += 1 / 120) { step(1 / 120); back = V.targets.length === 1; } // respawn delay ≤ 0.8 s
+    toMenu();
+    return [expired === 1 && gone && back, `expired ${expired}, removed: ${gone}, respawned: ${back}`];
+  }],
+  ['Phantom holds fire at ~11 rounds/s', () => {
+    start('phantom');
+    mouse('mousedown'); step(1); mouse('mouseup');
+    const shots = V.stats.shots;
+    toMenu();
+    return [shots >= 10 && shots <= 12, `${shots} shots in 1 s`];
+  }],
+  ['Enter on a focused button does not start the selected scenario', () => {
+    D.querySelector('#nav [data-view=scenarios]').click();
+    const nav = D.querySelector('#nav [data-view=playlists]');
+    nav.focus();
+    nav.dispatchEvent(new W.KeyboardEvent('keydown', { code: 'Enter', key: 'Enter', bubbles: true }));
+    const stayed = V.state.phase === 'menu';
+    const card = D.querySelector('#scenarioRows [data-id="sixshot"]');
+    card.focus();
+    card.dispatchEvent(new W.KeyboardEvent('keydown', { code: 'Enter', key: 'Enter', bubbles: true }));
+    const played = V.state.phase === 'running' && V.state.scId === 'sixshot';
+    toMenu();
+    return [stayed && played, `nav button: ${stayed ? 'stayed in menu' : 'started a game'}; focused card: ${played ? 'played Sixshot' : 'did not play it'}`];
+  }],
+  ['No leaked scene objects after full runs', () => {
+    const settle = () => { for (let i = 0; i < 4; i++) V.update(0.5, W.performance.now()); };
+    settle();
+    const before = V.scene.children.length;
+    set('durationOverride', '30');
+    for (const id of ['tilefrenzy', 'valbots', 'targetswitch']) playScenario(id, { dt: 1 / 60 });
+    set('durationOverride', '0');
+    settle();
+    const after = V.scene.children.length;
+    return [after === before, `scene objects ${before} → ${after}`];
+  }],
+  ['Copy-result text names the scenario and score', () => {
+    start('tilefrenzy');
+    for (let i = 0; i < 5; i++) { aimAt(V.targets[0].obj.position.clone()); click(); step(0.07); }
+    V.state.timeLeft = 0; step(0.01);
+    const txt = D.getElementById('copyText').value, score = D.getElementById('resScore').textContent;
+    toMenu();
+    return [txt.includes('Tile Frenzy') && txt.includes(score) && txt.includes('accuracy'), txt];
+  }],
+  ['Render quality changes the resolution', () => {
+    set('quality', 'performance');
+    const perf = V.renderer.getPixelRatio();
+    set('quality', 'balanced');
+    const bal = V.renderer.getPixelRatio();
+    set('quality', 'high');
+    return [perf === 0.75 && bal === 1, `performance ${perf}x, balanced ${bal}x`];
+  }],
+  ['Without raw input, Windows pointer speed and fine-tune are compensated', () => {
+    const turn = () => {
+      start('smoothbot');
+      const y0 = V.camera.rotation.y;
+      mouse('mousemove', { movementX: -1000, movementY: 0 });
+      const d = (V.camera.rotation.y - y0) / DEG;
+      toMenu();
+      return d;
+    };
+    set('inputMode', 'os'); set('winSpeed', '10');          // Windows 10/11 = 3x
+    const fast = turn();
+    set('inputScale', '1.5');
+    const tuned = turn();
+    set('inputMode', 'raw'); set('winSpeed', '6'); set('inputScale', '1');
+    const ok = Math.abs(fast - 28 / 3) < 0.01 && Math.abs(tuned - 14) < 0.01;
+    return [ok, `pointer speed 10/11: ${fast.toFixed(3)}° (expect 9.333°), with fine-tune ×1.5: ${tuned.toFixed(3)}° (expect 14°)`];
+  }],
+  ['Fuzz: 40 random editor scenarios play cleanly', () => {
+    // Seeded so a failure can be reproduced; extremes are picked often on purpose.
+    let seed = 12345;
+    const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    const pick = (a) => a[(rnd() * a.length) | 0];
+    const range = (lo, hi) => (rnd() < 0.3 ? pick([lo, hi]) : lo + rnd() * (hi - lo));
+    const hard = [], soft = [];
+    for (let i = 0; i < 40; i++) {
+      const raw = {
+        name: 'Fuzz ' + i, weapon: pick(['click', 'beam', 'vandal', 'sheriff', 'operator', 'phantom']), kind: pick(['sphere', 'bot']),
+        count: range(1, 8), size: range(0.1, 1), tough: range(0, 10), life: rnd() < 0.5 ? 0 : range(0.1, 3),
+        spawn: pick(['wall', 'arc', 'around', 'ground']), dist: range(5, 28), spread: range(1, 10),
+        move: pick(['none', 'strafe', 'bounce', 'air']), speed: range(0.5, 7), change: range(0.2, 2),
+        respawn: pick(['instant', 'wave']), delay: range(0, 1.5), duration: 15,
+      };
+      const id = 'cfuzz' + i;
+      V.registerCustom({ id, p: raw });
+      const r = playScenario(id, { dt: 1 / 60 });
+      V.unregisterCustom(id);
+      const P = V.sanitizeParams(raw);
+      const desc = `#${i} ${P.count}×${P.kind} ${P.weapon} ${P.spawn} d${P.dist} s${P.spread} size${P.size} ${P.move}${P.life ? ' life' + P.life : ''}`;
+      const real = r.fails.filter((f) => !/no progress|score is 0/.test(f));
+      if (real.length) hard.push(`${desc}: ${real.join('; ')}`);
+      else if (r.fails.length) soft.push(desc);
+    }
+    return [hard.length === 0, hard.length ? hard.slice(0, 4).join(' || ') : `all 40 clean${soft.length ? `; ${soft.length} scored 0 (too hard for the bot, not a bug): ${soft.slice(0, 3).join(', ')}` : ''}`];
+  }],
+  ['Editor never packs static targets into each other or the floor', () => {
+    const cases = [
+      { count: 8, size: 1, spawn: 'wall', spread: 1, dist: 5 },
+      { count: 8, size: 1, spawn: 'arc', spread: 1, dist: 5 },
+      { count: 8, kind: 'bot', spawn: 'ground', spread: 1, dist: 5, weapon: 'vandal' },
+      { count: 8, size: 1, spawn: 'ground', spread: 1, dist: 5 },
+      { count: 8, size: 0.6, spawn: 'around', spread: 1, dist: 5 },
+    ];
+    const bad = [];
+    cases.forEach((c, i) => {
+      const id = 'cpack' + i;
+      V.registerCustom({ id, p: { weapon: 'click', move: 'none', duration: 15, ...c } });
+      start(id);
+      let overlaps = 0, low = Infinity;
+      for (let s = 0; s < 100; s++) {
+        const ts = V.targets;
+        for (let a = 0; a < ts.length; a++) {
+          low = Math.min(low, ts[a].kind === 'bot' ? ts[a].obj.position.y : ts[a].obj.position.y - ts[a].radius);
+          for (let b = a + 1; b < ts.length; b++) if (ts[a].obj.position.distanceTo(ts[b].obj.position) < ts[a].radius + ts[b].radius) overlaps++;
+        }
+        if (ts.length) { aimAt(ts[0].head ? ts[0].head.getWorldPosition(new W.THREE.Vector3()) : ts[0].obj.position.clone()); click(); }
+        step(0.1);
+      }
+      toMenu();
+      V.unregisterCustom(id);
+      if (overlaps || low < -0.01) bad.push(`${c.count}×${c.kind || 'size ' + c.size} ${c.spawn}: ${overlaps} overlapping frames, lowest ${low.toFixed(2)} m`);
+    });
+    return [!bad.length, bad.length ? bad.join('; ') : '8 big targets in the tightest wall, arc, ground and around settings: no overlaps, none in the floor'];
+  }],
+  ['Sensitivity finder: test sensitivities, narrowing steps, apply', () => {
+    D.querySelector('#nav [data-view=settings]').click();
+    D.getElementById('sfOpen').click();
+    const btn = (a) => D.querySelector(`#sfCard [data-sf="${a}"]`);
+    const picks = ['high', 'same', 'low'];
+    const rounds = [];
+    let resultsShown = false;
+    for (let st = 0; st < 3; st++) {
+      for (let r = 0; r < 2; r++) {
+        btn('play').click();
+        const y0 = V.camera.rotation.y;
+        mouse('mousemove', { movementX: -1000, movementY: 0 });
+        rounds.push({ sens: V.sf.cur, turned: (V.camera.rotation.y - y0) / DEG });
+        for (let i = 0; i < 6; i++) { aimAt(V.targets[0].obj.position.clone()); click(); step(0.2); }
+        V.state.timeLeft = 0; step(0.01);
+        resultsShown = resultsShown || !D.getElementById('results').classList.contains('hidden');
+      }
+      btn(picks[st]).click();
+    }
+    const rec = V.sf.center;
+    const turnsOk = rounds.every((r) => Math.abs(r.turned - 28 * r.sens / 0.4) < 0.01);
+    const sensList = rounds.map((r) => r.sens).join(', ');
+    const pathOk = sensList === '0.26, 0.54, 0.432, 0.648, 0.486, 0.594' && Math.abs(rec - 0.486) < 1e-9;
+    btn('apply').click();
+    const applied = V.settings.sens === 0.486 && !V.sf.active;
+    const noHistory = !JSON.parse(W.localStorage.getItem('vat_test_history') || '{}').__senstest;
+    set('sens', '0.4');
+    return [turnsOk && pathOk && applied && noHistory && !resultsShown,
+      `rounds at ${sensList}; turn matched test sens ${turnsOk}; recommended ${rec}; applied ${applied}; kept out of history ${noHistory}; normal results hidden ${!resultsShown}`];
+  }],
+  ['AI coach (simulated Claude): safe rendering, drills play, errors handled', async () => {
+    let lastPrompt = '';
+    const reply = {
+      headline: 'Overflicking <b>hard</b>', diagnosis: 'You flick past targets.<img src=x onerror="window.__pwned=1">',
+      evidence: ['over 12 vs under 3', 42], settings: null,
+      drills: [{ id: 'microshot', why: 'precision' }, { id: 'nope', why: 'unknown' }, { id: 'microshot', why: 'duplicate' }, { id: '__senstest', why: 'hidden' }],
+    };
+    V.initAI(Object.assign(async () => ({ text: '' }), { json: async (pr) => { lastPrompt = pr; return reply; } }));
+    set('durationOverride', '30');
+    start('1w6ts');
+    for (let i = 0; i < 8; i++) { aimAt(V.targets[0].obj.position.clone()); click(); step(0.1); }
+    V.state.timeLeft = 0; step(0.01);
+    set('durationOverride', '0');
+    const boxShown = !D.getElementById('aiRunBox').classList.contains('hidden');
+    D.getElementById('aiRunBtn').click();
+    await sleep(60);
+    const out = D.getElementById('aiRunOut');
+    const safe = !out.querySelector('img, b.injected') && out.textContent.includes('<b>hard</b>') && !W.__pwned;
+    const drills = [...out.querySelectorAll('[data-aiplay]')].map((b) => b.dataset.aiplay).join(',');
+    const promptOk = lastPrompt.includes('1wall 6targets small') && lastPrompt.includes('"flickMisses"') && lastPrompt.includes('SCENARIOS:');
+    out.querySelector('[data-aiplay]').click();
+    const played = V.state.phase === 'running' && V.state.scId === 'microshot';
+    toMenu();
+    // errors: a temporary one keeps the button, a permanent one hides the feature
+    V.initAI(Object.assign(async () => ({ text: '' }), { json: async () => { throw { code: 'rate_limited', message: 'x' }; } }));
+    D.getElementById('aiRunBtn').click();
+    await sleep(60);
+    const rate = D.getElementById('aiRunOut').textContent.includes('Too many requests') && !D.getElementById('aiRunBtn').disabled;
+    V.initAI(Object.assign(async () => ({ text: '' }), { json: async () => { throw { code: 'not_granted', message: 'x' }; } }));
+    D.getElementById('aiRunBtn').click();
+    await sleep(60);
+    const gone = D.getElementById('aiRunBtn').classList.contains('hidden');
+    V.initAI(null);
+    const hidden = D.getElementById('aiRunBox').classList.contains('hidden') && D.getElementById('aiPlanBox').classList.contains('hidden');
+    return [boxShown && safe && drills === 'microshot' && promptOk && played && rate && gone && hidden,
+      `panel shown when Claude is available ${boxShown}; HTML stays text ${safe}; drill buttons [${drills}] (unknown, duplicate and hidden ids dropped); prompt carries run data ${promptOk}; drill starts it ${played}; rate limit keeps button ${rate}; no-permission hides it ${gone}; hidden without Claude ${hidden}`];
+  }],
+  ['Day streak, daily streak, pruning and corrupted storage', async () => {
+    const day = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d; };
+    const key = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const r = (d, s) => ({ s, a: 0.9, k: 10, d: d.getTime(), t: 60 });
+    const old = 'daily~' + key(day(120)) + '~sixshot';
+    W.localStorage.setItem('vat_test_history', JSON.stringify({
+      '1w6ts': [r(day(3), 100), r(day(2), 110), r(day(1), 120), { s: 'bad' }],   // 3 days in a row, not today
+      ['daily~' + key(day(1)) + '~tilefrenzy']: [r(day(1), 5000)],
+      ['daily~' + key(day(2)) + '~sixshot']: [r(day(2), 5000)],
+      [old]: [r(day(120), 1)],                                                // older than 90 days
+      broken: 'not an array',
+    }));
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    const dailyStreak = () => { const m = D.getElementById('dailyCard').textContent.match(/Daily streak\s*(\d+)/); return m ? +m[1] : -1; };
+    const side1 = D.getElementById('sideStreak').textContent, daily1 = dailyStreak();
+    const stored = JSON.parse(W.localStorage.getItem('vat_test_history'));
+    const cleaned = !stored[old] && !stored.broken && stored['1w6ts'].length === 3;
+    D.getElementById('playDaily').click();
+    step(0.5);
+    V.state.timeLeft = 0; step(0.01);
+    toMenu();
+    const side2 = D.getElementById('sideStreak').textContent, daily2 = dailyStreak();
+    // sidebar: "<minutes today> / <goal> min · daily goal · N-day streak"
+    const ok = /3-day streak/.test(side1) && /^\s*0 \/ 15 min/.test(side1) && daily1 === 2 && cleaned
+      && /4-day streak/.test(side2) && /^\s*[1-9]\d* \/ 15 min/.test(side2) && daily2 === 3;
+    return [ok, `before today: "${side1.trim()}", daily streak ${daily1}; storage cleaned ${cleaned}; after today's daily: "${side2.trim()}", daily streak ${daily2}`];
+  }],
+  ['Counter-strafing stops much faster than letting go', () => {
+    start('1w6ts');
+    const tick = 1 / 120;
+    key('keydown', 'KeyD'); step(0.5);
+    const top = V.playerSpeed();
+    key('keyup', 'KeyD');
+    let release = 0;
+    while (V.playerSpeed() > 0.6 && release < 1) { step(tick); release += tick; }
+    key('keydown', 'KeyD'); step(0.5); key('keyup', 'KeyD'); key('keydown', 'KeyA');
+    let counter = 0;
+    while (V.playerSpeed() > 0.6 && counter < 1) { step(tick); counter += tick; }
+    key('keyup', 'KeyA');
+    toMenu();
+    const ms = (v) => Math.round(v * 1000) + ' ms';
+    return [Math.abs(top - 5.4) < 0.01 && counter < release * 0.6 && counter <= 0.1,
+      `top speed ${top.toFixed(2)} m/s; let go: accurate after ${ms(release)}; counter-strafe: accurate after ${ms(counter)}`];
+  }],
+  ['Valorant guns miss while moving; accurate when stopped or with the setting off', () => {
+    start('longtaps');
+    const headPt = () => V.targets[0].head.getWorldPosition(new W.THREE.Vector3());
+    const volley = () => {
+      let hits = 0;
+      for (let i = 0; i < 10; i++) {
+        if (!V.targets.length) step(0.3);
+        const before = V.stats.hits;
+        aimAt(headPt()); click();
+        hits += V.stats.hits > before ? 1 : 0;
+        step(0.12);
+      }
+      return hits;
+    };
+    const still = volley();
+    key('keydown', 'KeyD'); step(0.3);
+    const moving = volley();
+    key('keyup', 'KeyD'); step(0.5);
+    const cb = D.querySelector('[data-set=moveError]');
+    cb.checked = false; cb.dispatchEvent(new W.Event('change'));
+    key('keydown', 'KeyA'); step(0.3);
+    const off = volley();
+    key('keyup', 'KeyA');
+    cb.checked = true; cb.dispatchEvent(new W.Event('change'));
+    toMenu();
+    return [still >= 9 && moving <= 4 && off >= 9, `head hits out of 10 at 24–29 m: standing ${still}, running ${moving}, running with the setting off ${off}`];
+  }],
+  ['Crosshair placement: measured when a bot appears; cover stops bullets', () => {
+    start('placement');
+    const t1 = V.targets[0];
+    const hidden = t1.seen === false;
+    const before = V.stats.hits;
+    aimAt(t1.head.getWorldPosition(new W.THREE.Vector3())); click();
+    const blocked = V.stats.hits === before;
+    // pre-aim exactly where the head ends up, then wait for the peek
+    const final = (t) => { const h = t.head.getWorldPosition(new W.THREE.Vector3()); return new W.THREE.Vector3(t.peekTo, h.y, h.z); };
+    aimAt(final(t1));
+    let n = 0;
+    while (t1.seen === false && n++ < 240) step(1 / 120);
+    const rec = V.run.place[0];
+    // compare with the true angle between crosshair and head at that moment
+    const hp = t1.head.getWorldPosition(new W.THREE.Vector3()).applyMatrix4(V.camera.matrixWorldInverse);
+    const trueErr = Math.hypot(Math.atan2(hp.x, -hp.z), Math.atan2(hp.y, -hp.z)) / DEG;
+    const matches = rec && Math.abs(Math.hypot(rec.x, rec.y) - trueErr) < 0.6;
+    // next bot: hold the crosshair 0.6 m too low and check it is reported as "low"
+    let t2 = null;
+    for (let i = 0; i < 400 && !t2; i++) { step(1 / 60); if (V.targets[0] && V.targets[0] !== t1) t2 = V.targets[0]; }
+    aimAt(final(t2).add(new W.THREE.Vector3(0, -0.6, 0)));
+    n = 0;
+    while (t2.seen === false && n++ < 240) step(1 / 120);
+    const low = V.run.place[1];
+    toMenu();
+    return [hidden && blocked && matches && low && low.y > 1,
+      `bot hidden at spawn ${hidden}; shot at hidden bot hit cover ${blocked}; recorded error ${rec ? Math.hypot(rec.x, rec.y).toFixed(2) : '-'}° vs true ${trueErr.toFixed(2)}°; low pre-aim reported ${low ? low.y.toFixed(1) + '° low' : 'missing'}`];
+  }],
+  ['Spray: recoil climbs, 25-round magazine, 2.5 s reload', () => {
+    start('spraywall');
+    aimAt(V.targets[0].head.getWorldPosition(new W.THREE.Vector3()));
+    mouse('mousedown');
+    step(2.7);
+    const atEmpty = V.stats.shots, reloading = V.run.reloadT > 0;
+    step(1.0);
+    const heldFire = V.stats.shots === atEmpty;
+    step(1.6);
+    const resumed = V.stats.shots > atEmpty;
+    mouse('mouseup');
+    const sp = V.run.sprayStats, er = sp.early.hits / sp.early.shots, lr = sp.late.hits / sp.late.shots;
+    toMenu();
+    return [atEmpty === 25 && reloading && heldFire && resumed && er >= 0.75 && lr < 0.4,
+      `${atEmpty} rounds then reload ${reloading}; no shots while reloading ${heldFire}; fires again after ${resumed}; without pulling down: first 4 rounds ${(er * 100).toFixed(0)}% hits, later ${(lr * 100).toFixed(0)}%`];
+  }],
+  ['Shooting Test ends after exactly 30 bots', () => {
+    start('shootingtest');
+    let n = 0;
+    while (V.state.phase === 'running' && n++ < 100 * 60) step(1 / 60);
+    const res = { phase: V.state.phase, spawned: V.run.spawnN, expired: V.stats.expired, t: V.state.gameTime };
+    const row = D.getElementById('resStats').textContent;
+    toMenu();
+    return [res.phase === 'results' && res.spawned === 30 && res.expired === 30 && res.t < 89 && /0\s*\/\s*30/.test(row),
+      `${res.spawned} bots spawned, ${res.expired} missed, ended after ${res.t.toFixed(1)} s (limit 90 s); results show "${(row.match(/Eliminated[^A-Z]*/) || [''])[0].trim()}"`];
+  }],
+  ['Today’s routine targets the weakest category; fatigue is flagged', async () => {
+    const r = (s, daysAgo) => ({ s, a: 0.9, k: 10, d: Date.now() - daysAgo * 864e5, t: 60 });
+    W.localStorage.setItem('vat_test_history', JSON.stringify({
+      '1w6ts': [r(17000, 1)], pasu: [r(12000, 1)], reflex: [r(8800, 1)], targetswitch: [r(8400, 1)],
+      smoothbot: [r(1800, 2), r(1800, 1)],               // tracking is far behind the rest
+    }));
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    const rt = V.buildRoutine();
+    const tracking = rt.items.filter((id) => V.SCENARIOS.find((x) => x.id === id).cat === 'Tracking').length;
+    D.querySelector('#nav [data-view=playlists]').click();
+    const card = D.getElementById('routineCard').textContent;
+    const shape = rt.items[0] === 'spidershot' && rt.items[1] === 'placement' && rt.items[rt.items.length - 1] === 'counterstrafe';
+    // fatigue: two earlier low runs this session, then a third below average
+    V.session.secs = 700;
+    V.session.runs.push({ score: 100, avg: 1000 }, { score: 100, avg: 1000 });
+    start('smoothbot');
+    while (V.state.phase === 'running') step(1 / 30);
+    const tired = D.getElementById('insightList').textContent.includes('Signs of fatigue');
+    toMenu();
+    return [rt.weak === 'Tracking' && tracking >= 2 && shape && /Focus: Tracking/.test(card) && tired,
+      `weakest ${rt.weak}; routine ${rt.items.join(' → ')}; ${tracking} tracking drills; card shows focus ${/Focus: Tracking/.test(card)}; fatigue warning ${tired}`];
+  }],
+  ['Difficulty: Easy/Hard scale targets, keep separate scores and no ranks', () => {
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#scenarioRows [data-id="1w6ts"]').click();
+    D.querySelector('#detail [data-diff=easy]').click();
+    const picked = V.settings.difficulty === 'easy' && D.querySelector('#detail [data-diff=easy]').classList.contains('on');
+    start('1w6ts');
+    const r = V.run.sc.targets.radius, hud = D.getElementById('hudScenario').textContent;
+    while (V.state.phase !== 'results') step(1 / 20);
+    const hist = JSON.parse(W.localStorage.getItem('vat_test_history') || '{}');
+    const rank = D.getElementById('resRank').textContent;
+    toMenu();
+    const hard = V.withDifficulty(V.SCENARIOS.find((x) => x.id === 'strafebots') || V.SCENARIOS.find((x) => x.move && Array.isArray(x.move.speed)), 'hard');
+    const base = V.SCENARIOS.find((x) => x.id === hard.id);
+    const faster = Math.abs(hard.move.speed[1] / base.move.speed[1] - 1.25) < 1e-9 && base.move.speed !== hard.move.speed;
+    D.querySelector('#detail [data-diff=normal]').click();
+    const normalKey = V.histKey(V.SCENARIOS.find((x) => x.id === '1w6ts'));
+    return [picked && Math.abs(r - 0.28 * 1.3) < 1e-9 && /Easy/.test(hud) && (hist['1w6ts#easy'] || []).length === 1 && /only given on Normal/.test(rank)
+      && faster && normalKey === '1w6ts' && V.settings.difficulty === 'normal',
+      `easy radius ${r.toFixed(3)} (normal 0.28); HUD "${hud}"; saved under "1w6ts#easy" ${!!hist['1w6ts#easy']}; results "${rank.trim()}"; hard ${hard.id} speed ×${(hard.move.speed[1] / base.move.speed[1]).toFixed(2)}; scenario data untouched ${base.move.speed !== hard.move.speed}`];
+  }],
+  ['Adaptive difficulty: levels up when accurate, eases off when missing', () => {
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#scenarioRows [data-id="1w6ts"]').click();
+    D.querySelector('#detail [data-diff=adaptive]').click();
+    start('1w6ts');
+    const head = (t) => t.obj.position.clone();
+    for (let i = 0; i < 160; i++) { if (V.targets[0]) { aimAt(head(V.targets[0])); click(); } step(0.15); }   // 24 s perfect
+    const up = V.run.adapt.lvl, r = V.run.sc.targets.radius;
+    for (let i = 0; i < 100; i++) { aimAt(new W.THREE.Vector3(0, 12, -30)); click(); step(0.15); }       // 15 s of misses
+    const down = V.run.adapt.lvl;
+    while (V.state.phase === 'running') step(1 / 20);
+    const hist = JSON.parse(W.localStorage.getItem('vat_test_history') || '{}')['1w6ts#adaptive'] || [];
+    const row = D.getElementById('resStats').textContent;
+    toMenu();
+    D.querySelector('#detail [data-diff=normal]').click();
+    return [up >= 1.4 && r < 0.26 && down < up * 0.8 && hist.length === 1 && hist[0].lv > 1 && /Adaptive level/.test(row) && V.settings.difficulty === 'normal',
+      `after 24 s of hits: ×${up.toFixed(2)} (radius ${r.toFixed(3)} from 0.28); after 15 s of misses: ×${down.toFixed(2)}; saved avg level ×${hist[0] && hist[0].lv}`];
+  }],
+  ['Reaction time: measured from spawn to the first move toward the target', () => {
+    start('spidershot');
+    let cur = null, seen = 0;
+    for (let i = 0; i < 1200 && V.state.phase === 'running'; i++) {
+      const t = V.targets[0];
+      if (t && t !== cur) { cur = t; seen = V.state.gameTime; }
+      if (t && V.state.gameTime - seen >= 0.25) { aimAt(t.obj.position.clone()); click(); }
+      step(1 / 120);
+    }
+    const n = V.run.rts.length, med = V.run.rts.slice().sort((a, b) => a - b)[n >> 1];
+    toMenu();
+    return [n >= 8 && Math.abs(med - 0.25) < 0.02, `${n} reactions, median ${Math.round(med * 1000)} ms (simulated player waits 250 ms)`];
+  }],
+  ['Tracking speed match: smooth tracking scores high, stop-and-go scores low', () => {
+    const play = (every) => {
+      start('smoothbot');
+      mouse('mousedown');
+      let next = 0;
+      for (let t = 0; t < 12; t += 1 / 60) {
+        if (t >= next && V.targets[0]) { aimAt(V.targets[0].head ? V.targets[0].head.getWorldPosition(new W.THREE.Vector3()) : V.targets[0].obj.position.clone()); next = t + every; }
+        step(1 / 60);
+      }
+      mouse('mouseup');
+      const m = V.speedMatch();
+      toMenu();
+      return m;
+    };
+    const smooth = play(0), jerky = play(0.35);
+    return [smooth && jerky && smooth.all >= 0.8 && jerky.all < smooth.all - 0.2,
+      `follow every frame: ${smooth && Math.round(smooth.all * 100)}%; snap every 0.35 s: ${jerky && Math.round(jerky.all * 100)}%`];
+  }],
+  ['Sensitivity randomizer: small change per run, off for benchmarks', () => {
+    set('sensRandom', '10');
+    const muls = [];
+    for (let i = 0; i < 6; i++) { start('1w6ts'); muls.push(V.run.sensMul); toMenu(); }
+    start('1w6ts');
+    const m = V.run.sensMul, y0 = V.camera.rotation.y;
+    mouse('mousemove', { movementX: -1000, movementY: 0 });
+    const turned = (V.camera.rotation.y - y0) / DEG, want = 1000 * V.settings.sens * m * 0.07;
+    toMenu();
+    D.querySelector('#nav [data-view=playlists]').click();
+    D.querySelector('[data-pl=benchmark]').click();
+    const benchMul = V.run.sensMul;
+    toMenu();
+    set('sensRandom', '0');
+    return [muls.every((v) => v >= 0.9 && v <= 1.1) && new Set(muls).size > 1 && Math.abs(turned - want) < 0.01 && benchMul === 1,
+      `multipliers ${muls.join(', ')}; 1000 counts turned ${turned.toFixed(2)}° (expected ${want.toFixed(2)}°); benchmark ×${benchMul}`];
+  }],
+  ['Benchmark: forced Normal, ends with an overall rank and per-category ranks', () => {
+    set('durationOverride', '30');
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#scenarioRows [data-id="1w6ts"]').click();
+    D.querySelector('#detail [data-diff=easy]').click();
+    D.querySelector('#nav [data-view=playlists]').click();
+    D.querySelector('[data-pl=benchmark]').click();
+    const normal = !V.run.sc.diff;
+    let n = 0;
+    while (n++ < 10) {
+      // play each one lazily: shoot the nearest target now and then
+      for (let t = 0; t < 31 && V.state.phase !== 'results'; t += 0.1) {
+        const tg = V.targets[0];
+        if (tg && !V.run.weapon.beam) { aimAt(tg.head ? tg.head.getWorldPosition(new W.THREE.Vector3()) : tg.obj.position.clone()); click(); }
+        step(0.1, 1 / 60);
+      }
+      if (!V.state.playlist || V.state.playlist.index >= V.state.playlist.pl.items.length - 1) break;
+      key('keydown', 'Enter');
+    }
+    const box = D.querySelector('#resPlaylist .bench-sum, .bench-sum');
+    const txt = box ? box.textContent.replace(/\s+/g, ' ') : '';
+    const cats = box ? box.querySelectorAll('.bench-cats > div').length : 0;
+    toMenu();
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#detail [data-diff=normal]').click();
+    set('durationOverride', '0');
+    return [normal && !!box && cats === 5 && /Benchmark rank/.test(txt), `ran Normal while Easy was selected: ${normal}; summary: "${txt.slice(0, 160)}"`];
+  }],
+  ['Pause on unlock, resume on lock', () => {
+    start('1w6ts'); step(1);
+    const t1 = V.state.gameTime;
+    lock(false);
+    const paused = V.state.phase === 'paused' && !D.getElementById('pause').classList.contains('hidden');
+    step(1);
+    const frozen = V.state.gameTime === t1;
+    lock(true);
+    const resumed = V.state.phase === 'running' && D.getElementById('pause').classList.contains('hidden');
+    toMenu();
+    return [paused && frozen && resumed, `paused=${paused} frozen=${frozen} resumed=${resumed}`];
+  }],
+  ['R restarts the run', () => {
+    start('tilefrenzy'); step(2);
+    mouse('mousedown'); mouse('mouseup');
+    const before = V.stats.shots;
+    key('keydown', 'KeyR'); key('keyup', 'KeyR');
+    const after = V.stats.shots, n = V.targets.length;
+    const ok = V.state.gameTime === 0 && after === 0 && V.state.phase === 'running' && n === 3;
+    toMenu();
+    return [ok && before > 0, `shots ${before} → ${after}, targets ${n}`];
+  }],
+  ['WASD: 1 s of W moves ~5.08 m (5.4 m/s after a 0.135 s acceleration)', () => {
+    start('1w6ts');
+    key('keydown', 'KeyW'); step(1); key('keyup', 'KeyW');
+    const z = V.player.z;
+    toMenu();
+    return [Math.abs(z + 5.08) < 0.06, `z = ${z.toFixed(2)}`]; // step(1) runs 121 ticks of 1/120 s
+  }],
+  ['Jump returns to the ground', () => {
+    start('1w6ts');
+    key('keydown', 'Space'); step(0.05); key('keyup', 'Space');
+    const up = V.player.y;
+    step(1.5);
+    const down = V.player.y;
+    toMenu();
+    return [up > 0 && down === 0, `peak sample ${up.toFixed(2)} m, after ${down}`];
+  }],
+  ['Scale switch keeps cm/360', () => {
+    const cm0 = D.getElementById('cm360').textContent;
+    set('sensGame', 'cs2');
+    const cm1 = D.getElementById('cm360').textContent, s1 = V.settings.sens;
+    set('sensGame', 'valorant');
+    const s2 = V.settings.sens;
+    return [cm0 === cm1 && Math.abs(s2 - 0.4) < 1e-3, `cm/360 ${cm0} → ${cm1}, sens 0.4 → ${s1} → ${s2}`];
+  }],
+  ['Playlist advances with Enter', () => {
+    set('durationOverride', '30');
+    D.querySelector('#nav [data-view=playlists]').click();
+    D.querySelector('[data-pl=valwarm]').click();
+    const first = V.state.scId;
+    step(31);
+    const atResults = V.state.phase === 'results' && !D.getElementById('nextBtn').classList.contains('hidden');
+    key('keydown', 'Enter');
+    const second = V.state.scId, idx = V.state.playlist && V.state.playlist.index;
+    toMenu();
+    set('durationOverride', '0');
+    return [first === 'microshot' && atResults && second === '1w6ts' && idx === 1, `${first} → ${second} (index ${idx})`];
+  }],
+  ['Account: signs in, pulls newer settings, merges and pushes scores, backup code round-trips', async () => {
+    // in-memory stand-in for the claude.ai db + user capabilities
+    const store = new Map();
+    let readonly = false;
+    const mkDoc = (path) => ({
+      id: path.split('/').pop(), path,
+      get: async () => ({ id: path.split('/').pop(), exists: store.has(path), data: () => store.get(path) }),
+      set: async (d) => { if (readonly) throw { code: 'invalid_argument', message: 'no' }; store.set(path, JSON.parse(JSON.stringify(d))); },
+      delete: async () => { store.delete(path); },
+    });
+    const mkCol = (path) => ({
+      path, doc: (id) => mkDoc(path + '/' + id), limit: () => mkCol(path),
+      get: async () => {
+        const n = path.split('/').length + 1;
+        const docs = [...store].filter(([k]) => k.startsWith(path + '/') && k.split('/').length === n)
+          .map(([k, v]) => ({ id: k.split('/').pop(), exists: true, data: () => v }));
+        return { docs, size: docs.length, empty: !docs.length };
+      },
+    });
+    const me = { id: 'u_test', name: 'Test Player', avatarUrl: 'data:image/gif;base64,R0lGODlhAQABAAAAACw=', color: '#f00', email: null, isOwner: true, canEdit: true };
+    const api = { use: async (n) => (n === 'db' ? { collection: mkCol, doc: mkDoc } : n === 'user' ? { me: async () => me } : null) };
+    const base = 'data/users/u_test/';
+    const S0 = JSON.parse(JSON.stringify(V.settings));
+    store.set(base + 'profile', { v: 1, t: Date.now() + 60000, settings: { ...S0, sens: 0.777, theme: 'midnight' }, customs: [] });
+    store.set(base + 'h.reflex', { key: 'reflex', runs: [{ s: 5123, a: 0.9, k: 5, d: 1000, t: 60 }] });
+    W.localStorage.setItem('vat_test_history', JSON.stringify({ '1w6ts': [{ s: 9000, a: 0.9, k: 9, d: 2000, t: 60 }], 'pasu#easy': [{ s: 100, a: 1, k: 1, d: 3000, t: 60 }] }));
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    await V.initCloud(api);
+    const pulled = V.settings.sens === 0.777 && V.settings.theme === 'midnight';
+    const sideTxt = D.getElementById('account').textContent;
+    const merged = JSON.parse(W.localStorage.getItem('vat_test_history')).reflex;
+    const pushed = store.has(base + 'h.1w6ts') && store.has(base + 'h.pasu+easy') && store.get(base + 'h.pasu+easy').key === 'pasu#easy';
+    // a settings change reaches the account
+    set('sens', '0.55');
+    await V.cloudFlush();
+    const savedSens = store.get(base + 'profile').settings.sens;
+    // clearing stats deletes the cloud copies too
+    D.querySelector('#nav [data-view=stats]').click();
+    D.getElementById('clearHistory').click(); D.getElementById('clearHistory').click();
+    await V.cloudFlush();
+    const left = [...store.keys()].filter((k) => k.startsWith(base + 'h.')).length;
+    // a viewer who cannot write falls back to this device
+    readonly = true;
+    set('sens', '0.6');
+    await V.cloudFlush();
+    const ro = V.cloud.state;
+    // backup code round-trip
+    const code = V.backupCode();
+    set('sens', '1.234');
+    V.restoreBackup(code);
+    const restored = V.settings.sens;
+    V.cloud.state = 'local';
+    set('sens', '0.4'); set('theme', 'kovaak');
+    return [pulled && /Test Player/.test(sideTxt) && merged && merged.some((r) => r.s === 5123) && pushed && savedSens === 0.55 && left === 0 && ro === 'readonly' && restored === 0.6,
+      `newer cloud settings applied ${pulled}; sidebar "${sideTxt.trim()}"; cloud run merged ${!!(merged && merged.length)}; local runs uploaded ${pushed}; sens change saved ${savedSens}; after clear ${left} cloud score docs; can't-write state ${ro}; backup restored sens ${restored}`];
+  }],
+  ['Product: boot screen clears, XP and level from history, results XP strip', () => {
+    const bootGone = !D.getElementById('boot') || D.getElementById('boot').classList.contains('done');
+    const x0 = V.xpInfo();
+    start('1w6ts');
+    while (V.state.phase === 'running') step(1 / 20);
+    const x1 = V.xpInfo(), strip = D.getElementById('resXp').textContent;
+    toMenu();
+    // 60 s run = 10 + 10 XP, plus 25 if it beat an earlier best
+    const gain = x1.xp - x0.xp;
+    const side = D.getElementById('account').textContent;
+    return [bootGone && (gain === 20 || gain === 45) && new RegExp('\\+' + gain + ' XP').test(strip) && /Lv \d+/.test(side) && x1.into < x1.need,
+      `boot screen gone ${bootGone}; run gave +${gain} XP (level ${x1.lvl}, ${x1.into}/${x1.need}); results "${strip.replace(/\s+/g, ' ').trim()}"; sidebar shows "${(side.match(/Lv \d+/) || [''])[0]}"`];
+  }],
+  ['Product: first-time setup applies sensitivity and difficulty; shortcuts open with ? and close with Esc', () => {
+    V.showOnboarding();
+    const card = D.getElementById('modalCard');
+    card.querySelector('[data-ob=next]').click();
+    const sens = card.querySelector('[data-obf=sens]'), dpi = card.querySelector('[data-obf=dpi]');
+    sens.value = '0.31'; sens.dispatchEvent(new W.Event('input', { bubbles: true }));
+    dpi.value = '1600'; dpi.dispatchEvent(new W.Event('input', { bubbles: true }));
+    const cm = D.getElementById('obCm').textContent;
+    card.querySelector('[data-ob=next]').click();
+    card.querySelector('[data-oblevel=new]').click();
+    card.querySelector('[data-ob=explore]').click();
+    const applied = V.settings.sens === 0.31 && V.settings.dpi === 1600 && V.settings.difficulty === 'easy' && !V.modal.open;
+    D.dispatchEvent(new W.KeyboardEvent('keydown', { key: '?', code: 'Slash' }));
+    const opened = V.modal.open && /Keyboard shortcuts/.test(card.textContent);
+    key('keydown', 'Escape');
+    const closed = !V.modal.open && V.state.phase === 'menu';
+    set('sens', '0.4'); set('dpi', '800');
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#detail [data-diff=normal]').click();
+    return [applied && /cm/.test(cm) && opened && closed,
+      `setup applied sens/DPI/Easy ${applied} (live readout "${cm}"); ? opens shortcuts ${opened}; Esc closes it and stays on the menu ${closed}`];
+  }],
+  ['Supabase: email sign-in session syncs progress, submits to the leaderboard, names show, sign-out', async () => {
+    const uid = 'u-me';
+    const fake = makeFakeSupabase({ uid, providers: { google: true }, meta: { full_name: 'Gamer Person' }, scores: [{ user_id: 'u-other', board: '1w6ts', score: 99999, accuracy: 0.9 }] });
+    const T = fake.T;
+    window.__vatFakeSupabase = fake.client;
+    const wait = async (cond, ms = 3000) => { const t0 = Date.now(); while (!cond() && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20)); return cond(); };
+    W.localStorage.setItem('vat_test_history', JSON.stringify({ reflex: [{ s: 7000, a: 0.9, k: 7, d: 5000, t: 60 }] }));
+    W.localStorage.removeItem('vat_test_boardSent');
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&sbfake&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    const synced = await wait(() => V.cloud.state === 'on' && T.run_history.some((r) => r.key === 'reflex') && T.profiles.length === 1);
+    const navShown = !D.getElementById('navBoard').classList.contains('hidden');
+    const sideName = D.getElementById('account').textContent;
+    // personal bests from before signing in go onto the boards
+    const backfilled = await wait(() => T.scores.some((x) => x.user_id === uid && x.board === 'reflex' && x.score === 7000));
+    // a Normal 1w6ts run goes on the board
+    start('1w6ts');
+    for (let i = 0; i < 40 && V.state.phase === 'running'; i++) { const t = V.targets[0]; if (t) { aimAt(t.obj.position.clone()); click(); } step(0.1); }
+    while (V.state.phase === 'running') step(1 / 20);
+    await wait(() => /Global rank/.test(D.getElementById('resGlobal').textContent));
+    const ranked = D.getElementById('resGlobal').textContent.replace(/\s+/g, ' ').trim();
+    const myScore = (T.scores.find((x) => x.user_id === uid && x.board === '1w6ts') || {}).score;
+    toMenu();
+    // pick a name, then read the board
+    D.querySelector('#nav [data-view=settings]').click();
+    D.querySelector('[data-stab=account]').click();
+    D.getElementById('displayName').value = 'AimBot 3000';
+    D.getElementById('nameForm').dispatchEvent(new W.Event('submit', { cancelable: true }));
+    await wait(() => (T.profiles[0] || {}).display_name === 'AimBot 3000');
+    D.querySelector('#nav [data-view=leaderboard]').click();
+    D.getElementById('boardSelect').value = '1w6ts';
+    D.getElementById('boardSelect').dispatchEvent(new W.Event('change'));
+    await wait(() => D.querySelectorAll('#boardRows tr.me').length === 1);
+    const meRow = (D.querySelector('#boardRows tr.me') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim();
+    const top = (D.querySelector('#boardRows tr') || { textContent: '' }).textContent.replace(/\s+/g, ' ').trim();
+    // an Easy run must not be submitted
+    const before = T.scores.length;
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#scenarioRows [data-id="tilefrenzy"]').click();
+    D.querySelector('#detail [data-diff=easy]').click();
+    start('tilefrenzy');
+    while (V.state.phase === 'running') step(1 / 20);
+    await new Promise((r) => setTimeout(r, 100));
+    const easySkipped = T.scores.length === before && D.getElementById('resGlobal').classList.contains('hidden');
+    toMenu();
+    D.querySelector('#detail [data-diff=normal]').click();
+    // sign out
+    D.querySelector('#nav [data-view=settings]').click();
+    D.querySelector('[data-stab=account]').click();
+    D.getElementById('signOut').click();
+    const out = await wait(() => V.cloud.state === 'signedout' && !!D.querySelector('#accountStatus .si-email'));
+    // signed out: the sidebar opens the sign-in pop-up with the switched-on providers
+    D.getElementById('account').click();
+    const googleBtn = D.querySelector('#modalCard [data-oauth="google"]');
+    const onlyGoogle = !!googleBtn && !D.querySelector('#modalCard [data-oauth="discord"]');
+    if (googleBtn) googleBtn.click();
+    await wait(() => T.oauth.length === 1);
+    const oauthStarted = T.oauth[0] === 'google';
+    V.closeModal();
+    delete window.__vatFakeSupabase;
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    return [synced && navShown && backfilled && onlyGoogle && oauthStarted && /Gamer Person|AimBot/.test(sideName) && /Global rank #2 of 2/.test(ranked) && myScore > 0 && /AimBot 3000/.test(meRow) && /99,999/.test(top) && easySkipped && out,
+      `synced on sign-in ${synced}; leaderboard tab shown ${navShown}; earlier best uploaded ${backfilled}; results "${ranked}"; my row "${meRow}"; top row "${top}"; Easy run kept off the board ${easySkipped}; signed out to the sign-in form ${out}; Google button only (Discord off) ${onlyGoogle}; Google sign-in started ${oauthStarted}; sidebar name "${sideName.replace(/\s+/g, ' ').trim()}"`];
+  }],
+  ['KovaaK’s extras: favorites filter, freeplay (slow-mo, not saved), custom playlists, sound packs', () => {
+    // favorites
+    D.querySelector('#nav [data-view=scenarios]').click();
+    D.querySelector('#scenarioRows [data-fav="reflex"]').click();
+    D.querySelector('#scenarioRows [data-fav="smoothbot"]').click();
+    D.querySelector('#catChips [data-cat="Favorites"]').click();
+    const favCards = [...D.querySelectorAll('#scenarioRows [data-id]')].map((c) => c.dataset.id).sort().join(',');
+    D.querySelector('#scenarioRows [data-fav="reflex"]').click();
+    const afterUnfav = V.settings.favorites.join(',');
+    D.querySelector('#catChips [data-cat="All"]').click();
+    // freeplay: untimed, slow motion from the pause menu, results not saved
+    const runsBefore = (JSON.parse(W.localStorage.getItem('vat_test_history') || '{}')['1w6ts'] || []).length;
+    V.playFreeplay('1w6ts');
+    step(70);
+    const stillRunning = V.state.phase === 'running', clock = D.getElementById('hudTime').textContent;
+    lock(false);
+    const controls = !D.getElementById('fpControls').classList.contains('hidden');
+    D.querySelector('#fpControls [data-fpt="0.5"]').click();
+    lock(true);
+    const g0 = V.state.gameTime; step(2); const slow = V.state.gameTime - g0;
+    lock(false);
+    D.getElementById('fpEnd').click();
+    const mode = D.getElementById('resMode').textContent;
+    const runsAfter = (JSON.parse(W.localStorage.getItem('vat_test_history') || '{}')['1w6ts'] || []).length;
+    toMenu();
+    start('1w6ts');
+    const normalAgain = !V.state.freeplay && V.run.duration === 60;
+    toMenu();
+    // custom playlist: build, reorder, save, play
+    D.querySelector('#nav [data-view=playlists]').click();
+    D.getElementById('newPlaylist').click();
+    const name = D.getElementById('pleName');
+    name.value = 'My warm-up'; name.dispatchEvent(new W.Event('input', { bubbles: true }));
+    D.querySelector('[data-add="microshot"]').click();
+    D.querySelector('[data-add="smoothbot"]').click();
+    D.querySelector('[data-up="1"]').click();
+    D.querySelector('[data-ple="save"]').click();
+    const pl = V.settings.myPlaylists[0];
+    D.querySelector('#myPlaylists [data-pl]').click();
+    const playing = V.state.playlist && V.state.playlist.pl.name === 'My warm-up' && V.state.scId === 'smoothbot';
+    toMenu();
+    // sound pack
+    set('hitPack', 'bell');
+    let soundOk = V.settings.hitPack === 'bell';
+    try { ['kill', 'head', 'body', 'tick'].forEach((k) => V.packSound(k)); } catch (e) { soundOk = false; }
+    set('hitPack', 'classic');
+    // tidy up
+    V.settings.favorites = []; V.settings.myPlaylists = [];
+    return [favCards === 'reflex,smoothbot' && afterUnfav === 'smoothbot' && stillRunning && /^1:1\d$/.test(clock) && controls && Math.abs(slow - 1) < 0.05
+      && /Freeplay/.test(mode) && runsAfter === runsBefore && normalAgain && pl && pl.items.join(',') === 'smoothbot,microshot' && playing && soundOk,
+      `favorites filter shows ${favCards}, after un-starring ${afterUnfav}; freeplay still running at ${clock}, pause controls ${controls}, 2 s at 0.5× = ${slow.toFixed(2)} s game time; results "${mode.trim()}"; runs saved ${runsBefore}→${runsAfter}; next normal run timed ${normalAgain}; playlist ${pl && pl.items.join('→')} plays ${playing}; sound pack ${soundOk}`];
+  }],
+  ['Editor: grid, micro-flick and peek-from-cover scenarios build and play', () => {
+    const out = [];
+    let ok = true;
+    for (const [spawn, extra] of [['grid', { count: 3, size: 0.35 }], ['near', { count: 1, size: 0.2 }], ['peek', { weapon: 'vandal', speed: 5.4, spread: 8 }]]) {
+      const id = 'ctest' + spawn;
+      const P = V.sanitizeParams({ name: 'Test ' + spawn, spawn, ...extra });
+      V.registerCustom({ id, p: P });
+      D.querySelector('#nav [data-view=stats]').click();
+      D.querySelector('#nav [data-view=scenarios]').click();
+      D.querySelector('#catChips [data-cat="All"]').click();
+      start(id);
+      const sc = V.run.sc;
+      for (let i = 0; i < 160 && V.state.phase === 'running'; i++) {
+        const t = V.targets.find((x) => x.seen !== false) || null;
+        if (t) { aimAt(t.head ? t.head.getWorldPosition(new W.THREE.Vector3()) : t.obj.position.clone()); click(); }
+        step(0.1);
+      }
+      const kills = V.stats.kills, cover = (sc.cover || []).length, spawnType = sc.spawn.type;
+      toMenu();
+      V.unregisterCustom(id);
+      const good = kills > 0 && spawnType === spawn && (spawn !== 'peek' || (cover >= 3 && sc.targets.kind === 'bot'));
+      ok = ok && good;
+      out.push(`${spawn}: ${kills} kills${spawn === 'peek' ? `, ${cover} boxes` : ''}`);
+    }
+    // editor form: picking "peek" hides the options that don't apply and explains the rest
+    D.querySelector('#nav [data-view=create]').click();
+    const sel = D.getElementById('cSpawn');
+    sel.value = 'peek'; sel.dispatchEvent(new W.Event('input', { bubbles: true }));
+    const hidden = ['kind', 'count', 'move'].every((k) => D.querySelector(`[data-crow="${k}"]`).classList.contains('hidden'));
+    const note = !D.getElementById('peekNote').classList.contains('hidden');
+    sel.value = 'wall'; sel.dispatchEvent(new W.Event('input', { bubbles: true }));
+    return [ok && hidden && note, `${out.join('; ')}; peek hides kind/count/movement ${hidden}, shows its note ${note}`];
+  }],
+  ['Community: publish from the editor, browse, play (installs + counts), unpublish', async () => {
+    const fake = makeFakeSupabase({ uid: 'u-me' });
+    fake.T.profiles.push({ id: 'u-me', display_name: 'Maker' });
+    window.__vatFakeSupabase = fake.client;
+    const wait = async (cond, ms = 3000) => { const t0 = Date.now(); while (!cond() && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 20)); return cond(); };
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&sbfake&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    await wait(() => V.cloud.state === 'on');
+    D.querySelector('#nav [data-view=create]').click();
+    const secShown = !D.getElementById('communitySec').classList.contains('hidden');
+    const name = D.getElementById('cName');
+    name.value = 'Flick Party'; name.dispatchEvent(new W.Event('input', { bubbles: true }));
+    D.getElementById('cPublish').click();
+    await wait(() => fake.T.community_scenarios.length === 1 && D.querySelectorAll('#communityList .cm-card').length === 1);
+    const card = D.querySelector('#communityList .cm-card');
+    const cardText = card ? card.textContent.replace(/\s+/g, ' ') : '';
+    const pubBtn = D.getElementById('cPublish').textContent;
+    card.querySelector('[data-cmplay]').click();
+    const playing = /^cw[a-z0-9]+$/.test(V.state.scId) && V.state.phase !== 'menu';
+    const plays = await wait(() => fake.T.community_scenarios[0].plays === 1);
+    toMenu();
+    D.querySelector('#nav [data-view=create]').click();
+    await wait(() => !!D.querySelector('#communityList [data-cmdel]'));
+    const del = D.querySelector('#communityList [data-cmdel]');
+    del.click(); del.click();
+    const gone = await wait(() => fake.T.community_scenarios.length === 0);
+    delete window.__vatFakeSupabase;
+    await new Promise((res) => { frame.addEventListener('load', res, { once: true }); frame.src = '../index.html?debug&t=' + Date.now(); });
+    setup();
+    set('countdown', '0');
+    return [secShown && /Flick Party/.test(cardText) && /by Maker/.test(cardText) && /PUBLISHED/.test(pubBtn) && playing && plays && gone,
+      `section shown ${secShown}; card "${cardText.slice(0, 70)}…"; button "${pubBtn}"; play installs + starts ${playing}; play counted ${plays}; unpublished ${gone}`];
+  }],
+  ['Language: Thai translates the menu, new screens and patterns; English restores the original', async () => {
+    const tick = () => new Promise((r) => setTimeout(r, 0));   // the translator runs right after each change
+    const nav = () => D.querySelector('#nav [data-view=scenarios] span').textContent;
+    V.setLanguage('th');
+    const thNav = nav(), lang = D.documentElement.lang;
+    D.querySelector('#nav [data-view=stats]').click();          // drawn after the switch
+    await tick();
+    const thStats = D.querySelector('#view-stats h1').textContent;
+    start('1w6ts'); while (V.state.phase === 'running') step(1 / 20);
+    await tick();
+    const thRow = D.getElementById('resStats').textContent;
+    toMenu();
+    const saved = JSON.parse(W.localStorage.getItem('vat_test_settings')).lang;
+    V.setLanguage('en');
+    const enNav = nav(), enStats = D.querySelector('#view-stats h1').textContent;
+    D.querySelector('#nav [data-view=scenarios]').click();
+    return [thNav === 'ฉากฝึก' && lang === 'th' && thStats === 'สถิติ' && /ความแม่นยำ/.test(thRow) && saved === 'th' && enNav === 'Scenarios' && enStats === 'Stats',
+      `Thai nav "${thNav}" (lang=${lang}), stats "${thStats}", results have "ความแม่นยำ" ${/ความแม่นยำ/.test(thRow)}; saved ${saved}; back to English "${enNav}" / "${enStats}"`];
+  }],
+  ['Debug storage is separate from real scores', () => {
+    const real = W.localStorage.getItem('vat_history');
+    const test = W.localStorage.getItem('vat_test_history');
+    return [test != null, `test history ${test ? 'present' : 'missing'}; real history ${real ? 'untouched' : 'absent'}`];
+  }],
+];
+
+async function runAll() {
+  const btn = document.getElementById('run');
+  btn.disabled = true;
+  const status = document.getElementById('status'), rows = document.getElementById('rows'), flow = document.getElementById('flow');
+  rows.innerHTML = ''; flow.innerHTML = '';
+  status.textContent = 'Loading game…';
+  await reloadGame();
+  setup();
+  set('countdown', '0');
+  set('durationOverride', '0');
+  let pass = 0, total = 0;
+  const reports = [];
+  const flowOnly = /[?&]flow\b/.test(location.search); // ?flow skips the scenario playthroughs
+  for (const sc of flowOnly ? [] : V.SCENARIOS) {
+    status.textContent = `Playing ${sc.name}…`;
+    await sleep(30);
+    const t0 = performance.now();
+    const r = playScenario(sc.id);
+    // Second pass at human pace (≈350°/s flicks, 250 ms reactions) to sanity-check difficulty.
+    const h = playScenario(sc.id, { turnSpeed: 350, reaction: 0.25 });
+    r.human = h.score;
+    r.fails.push(...h.fails.map((f) => 'human pass: ' + f));
+    r.ms = Math.round(performance.now() - t0);
+    reports.push(r);
+    total++; if (!r.fails.length) pass++;
+    rows.insertAdjacentHTML('beforeend', `<tr><td>${sc.name}</td>
+      <td>${r.fails.length ? `<span class="fail">FAIL</span><div class="why">${r.fails.join('<br>')}</div>` : '<span class="pass">PASS</span>'}</td>
+      <td class="num">${(r.score ?? 0).toLocaleString()}</td><td class="num">${(r.human ?? 0).toLocaleString()}</td><td class="num">${r.kills ?? '-'}</td><td class="num">${r.acc ?? '-'}</td>
+      <td class="num">${r.avgKill == null ? '-' : r.avgKill + ' ms'}</td><td class="num">${r.ms}</td></tr>`);
+  }
+  for (const [name, fn] of FLOW) {
+    status.textContent = name + '…';
+    await sleep(30);
+    let ok, detail;
+    try { [ok, detail] = await fn(); } catch (e) { ok = false; detail = 'exception: ' + (e && e.message); }
+    total++; if (ok) pass++;
+    flow.insertAdjacentHTML('beforeend', `<tr><td>${name}</td><td class="${ok ? 'pass' : 'fail'}">${ok ? 'PASS' : 'FAIL'}</td><td>${detail}</td></tr>`);
+  }
+  status.textContent = 'Done.';
+  const sum = document.getElementById('summary');
+  sum.textContent = `${pass} / ${total} checks passed`;
+  sum.className = 'summary ' + (pass === total ? 'pass' : 'fail');
+  window.__report = { pass, total, reports };
+  btn.disabled = false;
+}
+
+document.getElementById('run').addEventListener('click', runAll);
+if (/[?&]auto\b/.test(location.search)) runAll();
+</script>
+</body>
+</html>
