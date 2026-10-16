@@ -22,6 +22,17 @@
   --cat-Tracking: #c98500;
   --cat-Switching: #d55181;
   --cut: 12px;
+  /* glass + rounded corners */
+  --r: 14px;
+  --r-sm: 10px;
+  --r-xs: 6px;
+  --glass: rgba(21,29,38,.58);
+  --glass-strong: rgba(21,29,38,.78);
+  --glass-inner: rgba(10,15,21,.42);
+  --glass-line: rgba(255,255,255,.09);
+  --glass-hi: inset 0 1px 0 rgba(255,255,255,.07);
+  --glass-shadow: 0 12px 32px rgba(0,0,0,.28);
+  --blur: blur(18px) saturate(150%);
   --display: "Rajdhani", "Segoe UI", system-ui, sans-serif;
   --body: "Inter", "Segoe UI", system-ui, sans-serif;
 }
@@ -43,7 +54,7 @@ kbd {
 }
 .eyebrow { margin: 0; font: 700 11px var(--body); letter-spacing: .18em; text-transform: uppercase; color: var(--muted); }
 .hint { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0; }
-.cut { clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
+.cut { border-radius: var(--r); }
 
 /* ============================================================ buttons */
 .btn {
@@ -51,7 +62,7 @@ kbd {
   background: var(--panel-3); color: var(--ink); border: 0;
   padding: 12px 24px; font: 700 16px var(--display); letter-spacing: .14em;
   cursor: pointer; position: relative;
-  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  border-radius: var(--r-sm);
   transition: background .15s, transform .08s, box-shadow .15s, filter .15s;
 }
 .btn:hover { background: #283a50; }
@@ -67,7 +78,7 @@ kbd {
 }
 .btn.primary:hover::after { animation: shine .7s ease-out; }
 @keyframes shine { from { left: -60%; opacity: 1; } to { left: 130%; opacity: 1; } }
-.btn.ghost { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); clip-path: none; }
+.btn.ghost { background: transparent; box-shadow: inset 0 0 0 1px var(--line-2); }
 .btn.ghost:hover { background: rgba(255,255,255,.05); }
 .btn.small { padding: 7px 14px; font-size: 13px; letter-spacing: .08em; }
 .btn.danger { color: var(--accent); }
@@ -83,7 +94,7 @@ kbd {
 .hud-timer {
   background: rgba(7, 11, 17, .72); backdrop-filter: blur(6px);
   padding: 6px 26px 8px; min-width: 150px; text-align: center;
-  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 100%, 0 100%);
+  border-radius: var(--r-sm);
 }
 #hudTime { font-size: 30px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .hud-timebar { height: 3px; background: rgba(255,255,255,.12); margin-top: 6px; overflow: hidden; }
@@ -152,7 +163,7 @@ kbd {
   position: relative; width: 100%; max-width: 560px;
   background: linear-gradient(180deg, var(--panel-2), var(--panel));
   padding: 30px 34px;
-  clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px));
+  border-radius: var(--r);
   animation: rise .25s ease-out;
 }
 .card::before { content: ""; position: absolute; left: 0; top: 0; width: 120px; height: 3px; background: var(--accent); box-shadow: 0 0 14px var(--accent); }
@@ -239,7 +250,7 @@ kbd {
 .logo-mark {
   width: 40px; height: 40px; display: grid; place-items: center;
   background: linear-gradient(135deg, #ff5a67, #c92a3a); color: #fff;
-  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  border-radius: 12px;
   box-shadow: 0 0 22px var(--accent-glow);
 }
 .logo-mark svg { width: 20px; height: 20px; }
@@ -291,7 +302,7 @@ kbd {
   position: relative; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px;
   background: linear-gradient(135deg, rgba(23,34,49,.92), rgba(13,20,29,.92));
   border: 1px solid var(--line); padding: 24px;
-  clip-path: polygon(0 0, calc(100% - 26px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 26px));
+  border-radius: var(--r);
   margin-bottom: 18px; overflow: hidden;
 }
 .hero::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--c, var(--accent)); box-shadow: 0 0 18px var(--c, var(--accent)); }
@@ -359,7 +370,7 @@ select option { background: var(--panel); }
   position: relative; text-align: left; cursor: pointer; color: inherit; font: inherit;
   background: linear-gradient(180deg, rgba(23,34,49,.88), rgba(15,22,31,.88));
   border: 1px solid var(--line); padding: 14px 14px 12px;
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  border-radius: var(--r); overflow: hidden;
   transition: transform .15s, border-color .15s, background .15s;
 }
 .scard::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--c); opacity: .9; z-index: 1; }
@@ -407,7 +418,7 @@ select option { background: var(--panel); }
 .pl {
   display: flex; flex-direction: column;
   background: linear-gradient(180deg, rgba(23,34,49,.9), rgba(15,22,31,.9)); border: 1px solid var(--line);
-  clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%);
+  border-radius: var(--r); overflow: hidden;
 }
 .pl-head { position: relative; padding: 18px 18px 14px; background: linear-gradient(135deg, rgba(255,70,85,.22), rgba(255,70,85,0) 60%); border-bottom: 1px solid var(--line); }
 .pl-head h3 { margin: 4px 0 6px; font: 700 26px/1 var(--display); letter-spacing: .03em; }
@@ -700,8 +711,7 @@ input[type=range]:focus-visible, input[type=color]:focus-visible { outline: 2px 
 @media (max-width: 760px) { .sf-pair { grid-template-columns: 1fr; } .sf-card h2 { font-size: 32px; } }
 
 /* HUD plates: keep score, scenario info and hints readable on bright maps (Daylight theme) */
-#hudScore { background: rgba(7, 11, 17, .58); padding: 0 18px 2px; margin-top: 4px;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 10px 100%); }
+#hudScore { background: rgba(7, 11, 17, .58); padding: 0 18px 2px; margin-top: 4px; border-radius: var(--r-sm); }
 #hudPace { background: rgba(7, 11, 17, .58); padding: 1px 12px; margin-top: 3px; }
 .hud-right > div { background: rgba(7, 11, 17, .55); padding: 3px 12px; border-right: 2px solid var(--accent); }
 #hudInfo { background: rgba(7, 11, 17, .5); padding: 3px 10px; opacity: 1; }
@@ -816,7 +826,7 @@ textarea.backup:focus { outline: none; border-color: var(--accent); }
 .boot-inner { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 24px; text-align: center; max-width: 440px; }
 .boot-mark {
   width: 64px; height: 64px; display: grid; place-items: center; color: #fff;
-  background: linear-gradient(135deg, #ff5a67, #c92a3a); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+  background: linear-gradient(135deg, #ff5a67, #c92a3a); border-radius: 18px;
   box-shadow: 0 0 40px var(--accent-glow); animation: bootPulse 1.6s ease-in-out infinite;
 }
 .boot-mark svg { width: 30px; height: 30px; }
@@ -1100,6 +1110,126 @@ input, textarea { user-select: text; }
 .cm-by { margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
 .cm-desc { margin: 0 0 12px; font-size: 12px; color: var(--ink-2); line-height: 1.5; flex: 1; }
 .cm-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* ============================================================ glass + rounded corners */
+/* Big surfaces blur the live 3D scene behind them; small grid cards only get a translucent
+   fill (dozens of live blurs over the animated scene would cost frame rate). */
+.side, .panel, .hero, .daily, .card, .routine, .ai-box, #toast {
+  background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--r);
+  -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur);
+  box-shadow: var(--glass-hi), var(--glass-shadow);
+}
+.pause-card, .modal-card, .sf-card { background: var(--glass-strong); }
+.card::before { left: 24px; width: 96px; border-radius: 0 0 3px 3px; }
+
+/* sidebar: a floating glass rail */
+.side { margin: 12px 0 12px 12px; padding: 20px 12px; }
+#nav button { border-radius: var(--r-sm); }
+#nav button.active::before { border-radius: 3px; }
+.pcard { background: var(--glass-inner); border: 1px solid var(--glass-line); border-radius: var(--r-sm); overflow: hidden; }
+.pcard > * { border-radius: 0; }
+
+/* hero, daily, routine, AI coach, toast */
+.hero { background: linear-gradient(135deg, rgba(23,34,49,.35), rgba(13,20,29,.15)), var(--glass); }
+.daily {
+  background: linear-gradient(100deg, color-mix(in srgb, var(--c, var(--accent)) 16%, transparent), transparent 55%), var(--glass);
+  border-left: 1px solid var(--glass-line);
+  box-shadow: inset 3px 0 0 var(--c, var(--accent)), var(--glass-hi), var(--glass-shadow);
+}
+.routine {
+  background: linear-gradient(110deg, rgba(255,70,85,.14), transparent 55%), var(--glass);
+  border-left: 1px solid var(--glass-line);
+  box-shadow: inset 3px 0 0 var(--accent), var(--glass-hi), var(--glass-shadow);
+}
+.ai-box { background: linear-gradient(135deg, rgba(57,135,229,.10), transparent 60%), var(--glass); border-color: rgba(57,135,229,.25); }
+#toast { border-left: 1px solid var(--glass-line); box-shadow: inset 3px 0 0 var(--accent), var(--glass-hi), 0 10px 30px rgba(0,0,0,.4); }
+.daily-ic { border-radius: var(--r-sm); }
+
+/* small grid cards: translucent fill, radius, highlight, no blur */
+.scard, .pl, .tile, .cm-card, .res-grid > div {
+  background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--r);
+  box-shadow: var(--glass-hi); overflow: hidden;
+}
+.res-grid > div { border-radius: var(--r-sm); border-top: 1px solid var(--glass-line); box-shadow: inset 0 2px 0 var(--line-2), var(--glass-hi); }
+.scard:hover { background: rgba(30,43,60,.72); border-color: var(--line-2); box-shadow: var(--glass-hi), 0 10px 24px rgba(0,0,0,.35); }
+.scard.sel { border-color: var(--c); box-shadow: inset 0 0 0 1px var(--c), 0 0 24px color-mix(in srgb, var(--c) 25%, transparent); }
+.pl.bench { border-color: rgba(255,215,130,.35); box-shadow: inset 0 0 0 1px rgba(255,215,130,.15), var(--glass-hi); }
+
+/* inner tiles */
+.hero-kpis div, .rank-row, .hero-chart, .tip, .daily-stats div, .ob-feats li, .ob-cm, .ob-level, .citem,
+.sf-pair > div, .ai-drill, .raw-status, .ple-pool, .ple-list, .preview, .shotmap-box, .ins-box, .chart-box,
+.global-chip, .bench-sum {
+  background: var(--glass-inner); border-radius: var(--r-sm);
+}
+.global-chip { background: rgba(255,227,154,.05); }
+.global-chip:hover { background: rgba(255,227,154,.09); }
+.bench-sum { background: rgba(255,227,154,.06); }
+.ob-level.on { background: rgba(255,70,85,.1); }
+.citem.sel { background: rgba(0,131,0,.14); }
+.sf-pair > div { border-top: 0; box-shadow: inset 0 2px 0 var(--line-2); }
+.sf-pair > div.sug { background: rgba(255,70,85,.08); box-shadow: inset 0 2px 0 var(--accent); }
+/* left accent borders become inset stripes so they follow the rounded corners */
+.tip { border-left: 0; box-shadow: inset 2px 0 0 var(--c, var(--accent)); }
+.citem { border-left: 0; box-shadow: inset 2px 0 0 var(--cat-Custom); }
+.ai-drill { border-left: 0; box-shadow: inset 3px 0 0 var(--c, var(--accent)); }
+.raw-status { border-left: 0; box-shadow: inset 2px 0 0 var(--line-2); }
+.raw-status.ok { box-shadow: inset 2px 0 0 var(--good); }
+.raw-status.bad { box-shadow: inset 2px 0 0 #ffb648; }
+.ins { border-left: 0; border-radius: var(--r-sm); box-shadow: inset 3px 0 0 var(--line-2); }
+.ins.warn { box-shadow: inset 3px 0 0 #ffb648; }
+.ins.good { box-shadow: inset 3px 0 0 var(--good); }
+.ai-setting { border-left: 0; border-radius: var(--r-sm); box-shadow: inset 2px 0 0 #ffb648; }
+.streak, .setup, .notice, .notice-ok, .ch-preview, .chart-tip, .account { border-radius: var(--r-sm); }
+.pcard > .account, .pcard > .streak, .pcard > .setup { border-radius: 0; }
+
+/* controls */
+.btn, select, input[type=number], input[type=text], input[type=search], input[type=color], #search, .diff-seg,
+.si-btn, textarea, .copy-text, .ch-import input, .acct-form input, .comm-tools input, .ple-name input, .ob-lang {
+  border-radius: var(--r-sm);
+}
+.diff-seg, .ob-lang { overflow: hidden; }
+.btn:not(.primary) {
+  background: rgba(30,43,60,.55); box-shadow: inset 0 0 0 1px var(--glass-line), var(--glass-hi);
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
+}
+.btn:not(.primary):hover { background: rgba(40,58,80,.72); }
+.btn.ghost { background: rgba(255,255,255,.02); box-shadow: inset 0 0 0 1px var(--line-2); }
+.btn.ghost:hover { background: rgba(255,255,255,.07); }
+.stage-actions .btn.ghost { background: rgba(5,8,13,.45); }
+.btn.outline { background: rgba(255,70,85,.08); box-shadow: inset 0 0 0 1px rgba(255,70,85,.5); }
+.btn.outline:hover { background: linear-gradient(135deg, #ff5a67, #e63946); color: #fff; box-shadow: 0 0 22px var(--accent-glow); }
+.btn.primary { box-shadow: 0 6px 20px rgba(255,70,85,.28), inset 0 1px 0 rgba(255,255,255,.18); }
+.btn.primary:hover { box-shadow: 0 0 26px var(--accent-glow), inset 0 1px 0 rgba(255,255,255,.18); }
+.chip, .progress, .hbar .track, .hbar .fill, .toggle i, .hud-timebar, .boot-bar, .res-xp .xpbar, .account .lvl i, .ob-dots i {
+  border-radius: 999px;
+}
+.progress i, .hud-timebar i, .boot-bar i { border-radius: 999px; }
+input[type=range]::-webkit-slider-runnable-track { border-radius: 999px; }
+input[type=range]::-webkit-slider-thumb { border-radius: 50%; transform: none; }
+input[type=range]::-moz-range-track, input[type=range]::-moz-range-progress { border-radius: 999px; }
+input[type=range]::-moz-range-thumb { border-radius: 50%; transform: none; }
+.scard .weapon, .card-play, .fav-btn.card, .tags span, .bench-tag, kbd, .best .chip-pb, .sf-steps span, .ins-tag, .ple-item, .ple-list li button {
+  border-radius: var(--r-xs);
+}
+
+/* overlays: see-through, so the game scene shows behind results and modals.
+   .menu is an overlay too but stays free of backdrop-filter so the home stage scene stays sharp. */
+.overlay:not(.menu) {
+  background: radial-gradient(ellipse at center, rgba(7,11,17,.5), rgba(7,11,17,.72));
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+}
+.menu.dim { background: linear-gradient(90deg, rgba(5,8,13,.82) 0, rgba(5,8,13,.66) 50%, rgba(5,8,13,.55) 100%) !important; }
+
+/* HUD plates */
+.hud-timer, #hudScore, #hudPace, .hud-left > div, .hud-right > div, #hudInfo {
+  border-radius: var(--r-sm); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+}
+.hud-left > div { border-left: 0; box-shadow: inset 2px 0 0 var(--accent); }
+.hud-right > div { border-right: 0; box-shadow: inset -2px 0 0 var(--accent); }
+
+@media (max-width: 760px) {
+  .side { width: auto; margin: 8px 8px 0; padding: 10px 12px; }
+}
 
 /* Thai: Rajdhani/Inter have no Thai letters, so use Kanit; Thai doesn't use capitals or wide tracking */
 html[lang="th"] { --display: "Kanit", "Rajdhani", "Segoe UI", sans-serif; --body: "Kanit", "Inter", "Segoe UI", sans-serif; }
