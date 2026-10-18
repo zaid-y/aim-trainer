@@ -57,7 +57,9 @@
     // valorant: true = Valorant gun, so shots go wide while you move (if "Movement inaccuracy" is on)
     vandal: { label: 'Vandal', fire: 'single', rate: 9.75, damage: 40, headMult: 4, valorant: true },
     sheriff: { label: 'Sheriff', fire: 'single', rate: 4, damage: 55, headMult: 159 / 55, valorant: true },
-    operator: { label: 'Operator', fire: 'single', rate: 0.66, damage: 150, headMult: 1.7, valorant: true },
+    // scope = zoom on right mouse (Valorant Operator: 2.5×). unscopedErr = spread in degrees when firing unscoped.
+    operator: { label: 'Operator', fire: 'single', rate: 0.66, damage: 150, headMult: 1.7, valorant: true, scope: 2.5 },
+    operatorScoped: { label: 'Operator', fire: 'single', rate: 0.66, damage: 150, headMult: 1.7, valorant: true, scope: 2.5, unscopedErr: 6 },
     phantom: { label: 'Phantom', fire: 'auto', rate: 11, damage: 39, headMult: 4, valorant: true },
     // Full-auto Vandal with a Vandal-style recoil pattern, a 25-round magazine and a 2.5 s reload.
     vandalSpray: { label: 'Vandal (spray)', fire: 'auto', rate: 9.75, damage: 40, headMult: 4, valorant: true, recoil: true, mag: 25, reload: 2.5 },
@@ -75,7 +77,7 @@
   const DEFAULTS = {
     sensGame: 'valorant', sens: 0.4, dpi: 800, fov: 103,
     inputMode: 'raw', winSpeed: 6, inputScale: 1,
-    durationOverride: 0, countdown: 3, movement: true, moveError: true, difficulty: 'normal', sensRandom: 0, dailyGoal: 15, hitPack: 'classic', favorites: [], myPlaylists: [], lang: 'en',
+    durationOverride: 0, countdown: 3, movement: true, moveError: true, difficulty: 'normal', sensRandom: 0, dailyGoal: 15, hitPack: 'classic', favorites: [], myPlaylists: [], lang: 'en', scopedSens: 1, aimMode: 'toggle', trend: 's',
     theme: 'kovaak', targetColor: '#ff4655', targetScale: 1, healthBars: true, beamVisual: true, quality: 'high',
     volume: 0.5, shotSound: true, hitSound: true,
     ch: {
@@ -127,6 +129,9 @@
     if (![0, 5, 10, 15].includes(Number(out.sensRandom))) out.sensRandom = 0;
     if (![5, 10, 15, 20, 30].includes(Number(out.dailyGoal))) out.dailyGoal = 15;
     if (!HIT_PACKS[out.hitPack]) out.hitPack = 'classic';
+    out.scopedSens = clamp(Number(out.scopedSens) || 1, 0.1, 3);
+    if (!['toggle', 'hold'].includes(out.aimMode)) out.aimMode = 'toggle';
+    if (!['s', 'a', 'rt', 'sm'].includes(out.trend)) out.trend = 's';
     // language: first visit follows the browser (Thai browsers get Thai); afterwards the player's pick
     if (!s || !('lang' in s)) out.lang = !DEBUG && /^th\b/i.test(navigator.language || '') ? 'th' : 'en';
     if (!['en', 'th'].includes(out.lang)) out.lang = 'en';
@@ -387,7 +392,7 @@
   const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 250);
   camera.rotation.order = 'YXZ';
   camera.position.set(0, EYE, 0);
-  let yaw = 0, pitch = 0;
+  let yaw = 0, pitch = 0, scoped = false, scopeZoom = 1;
 
   function applyFov() {
     // A zero-size window (hidden tab, frame not laid out yet) would make the aspect NaN and break
@@ -396,8 +401,19 @@
     const aspect = window.innerWidth / window.innerHeight;
     camera.aspect = aspect;
     // Settings use horizontal FOV (like Valorant); three.js wants vertical.
-    camera.fov = (2 * Math.atan(Math.tan((settings.fov * DEG) / 2) / aspect)) / DEG;
+    camera.fov = (2 * Math.atan(Math.tan((settings.fov * DEG) / 2) / (scoped ? scopeZoom : 1) / aspect)) / DEG;
     camera.updateProjectionMatrix();
+  }
+  // Operator scope (right mouse), like Valorant: the view zooms in and sensitivity drops with the zoom,
+  // times the player's "scoped sensitivity multiplier" (1 = same feel as in Valorant at 1.0).
+  function setScope(on) {
+    on = !!on && !!run && !!run.weapon.scope && state.phase === 'running';
+    if (on === scoped) return;
+    scoped = on;
+    scopeZoom = on ? run.weapon.scope : 1;
+    document.body.classList.toggle('scoped', on);
+    applyFov();
+    if (on) sfx.tick && sfx.tick();
   }
   function resize() {
     applyQuality();
@@ -1468,6 +1484,12 @@
       stats.movingShots++;
       spread = true;
     }
+    if (w.unscopedErr && !scoped) {   // an unscoped Operator shot goes wide, like in Valorant
+      const a = Math.random() * Math.PI * 2, r = w.unscopedErr * DEG * Math.sqrt(Math.random());
+      ex += Math.cos(a) * r; ey += Math.sin(a) * r;
+      stats.unscoped = (stats.unscoped || 0) + 1;
+      spread = true;
+    }
     if (w.recoil) { rec = recoilOffset(); ex += rec.x; ey += rec.y; spread = spread || rec.n >= 3; }
     // a clean counter-strafe: you were moving fast a moment ago and had stopped when you fired
     run.lastShotClean = moveErr === 0 && playerSpeed() <= ACCURATE_SPEED && run.moveHist.some((h) => h.s >= 3.5);
@@ -1818,7 +1840,36 @@
     }
     paintChart(cv);
   }
-  const drawChart = (cv, runs) => setChart(cv, { type: 'line', runs });
+  // Trends (like Aim Lab's): the history chart can show score, accuracy, reaction time or speed match.
+  const METRICS = {
+    s: { label: 'Score', get: (r) => r.s, f: (v) => fmt(Math.round(v)) },
+    a: { label: 'Accuracy', get: (r) => (r.a != null ? r.a * 100 : null), f: (v) => v.toFixed(1) + '%' },
+    rt: { label: 'Reaction', get: (r) => (r.rt != null ? r.rt : null), f: (v) => Math.round(v) + ' ms', low: true },
+    sm: { label: 'Speed match', get: (r) => (r.sm != null ? r.sm * 100 : null), f: (v) => Math.round(v) + '%' },
+  };
+  const metricsIn = (runs) => Object.keys(METRICS).filter((k) => k === 's' || runs.filter((r) => METRICS[k].get(r) != null).length >= 2);
+  const metricFor = (runs) => (metricsIn(runs).includes(settings.trend) ? settings.trend : 's');
+  function trendTabs(runs) {
+    const ks = metricsIn(runs), cur = metricFor(runs);
+    if (ks.length < 2) return '<span class="eyebrow">Score history</span>';
+    return `<span class="trend-tabs" role="group" aria-label="Chart">${ks.map((k) =>
+      `<button type="button" data-trend="${k}" aria-pressed="${k === cur}" class="${k === cur ? 'on' : ''}">${METRICS[k].label}</button>`).join('')}</span>`;
+  }
+  const drawChart = (cv, runs) => setChart(cv, { type: 'line', runs, metric: metricFor(runs) });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-trend]');
+    if (!b) return;
+    settings.trend = b.dataset.trend;
+    saveSettings();
+    for (const id of ['resChart', 'detailChart']) {
+      const cv = $(id);
+      if (cv && cv._spec && cv._spec.type === 'line') drawChart(cv, cv._spec.runs);
+    }
+    document.querySelectorAll('[data-trend]').forEach((x) => {
+      const on = x.dataset.trend === settings.trend;
+      x.classList.toggle('on', on); x.setAttribute('aria-pressed', on);
+    });
+  });
   const drawBars = (cv, bars) => setChart(cv, { type: 'bars', bars });
 
   function chartTip(cv, x, y, html) {
@@ -1861,13 +1912,15 @@
     const c = chartCtx(cv);
     if (spec.type === 'bars') paintBars(cv, c, spec.bars);
     else if (spec.type === 'shots') paintShots(cv, c, spec);
-    else paintLine(cv, c, spec.runs);
+    else paintLine(cv, c, spec.runs, spec.metric);
   }
 
-  function paintLine(cv, c, runs) {
+  function paintLine(cv, c, allRuns, metric) {
     const { g, W, H } = c;
+    const m = METRICS[metric] || METRICS.s;
+    const runs = allRuns.filter((r) => m.get(r) != null);
     if (!runs.length) { chartTip(cv); emptyChart(c, 'No runs yet — play to start your history'); return; }
-    const vals = runs.map((r) => r.s);
+    const vals = runs.map(m.get);
     const padL = 44, padR = 30, padT = 12, padB = 18;
     const lo = Math.min(...vals), hi = Math.max(...vals);
     let min = lo, max = hi;
@@ -1884,7 +1937,7 @@
       if (v < min || v > max) continue;
       g.strokeStyle = 'rgba(255,255,255,0.06)'; g.lineWidth = 1;
       g.beginPath(); g.moveTo(padL, y(v)); g.lineTo(W - padR, y(v)); g.stroke();
-      g.fillStyle = c.muted; g.fillText(v >= 1000 ? +(v / 1000).toFixed(1) + 'k' : fmt(v), padL - 8, y(v));
+      g.fillStyle = c.muted; g.fillText(m === METRICS.s ? (v >= 1000 ? +(v / 1000).toFixed(1) + 'k' : fmt(v)) : m === METRICS.rt ? String(Math.round(v)) : Math.round(v) + '%', padL - 8, y(v));
     }
     // area + line
     const grad = g.createLinearGradient(0, padT, 0, H - padB);
@@ -1902,10 +1955,11 @@
     g.stroke();
     // PB reference
     g.setLineDash([4, 4]); g.strokeStyle = c.good; g.lineWidth = 1;
-    g.beginPath(); g.moveTo(padL, y(hi)); g.lineTo(W - padR, y(hi)); g.stroke();
+    const best = m.low ? lo : hi;   // reaction time: lower is better
+    g.beginPath(); g.moveTo(padL, y(best)); g.lineTo(W - padR, y(best)); g.stroke();
     g.setLineDash([]);
     g.fillStyle = c.ink2; g.textAlign = 'left'; g.font = '600 10px Inter, sans-serif';
-    g.fillText('PB', W - padR + 5, y(hi));
+    g.fillText('PB', W - padR + 5, y(best));
     // markers: latest run always, hovered run on demand
     const dot = (i, r) => {
       g.beginPath(); g.arc(x(i), y(vals[i]), r + 2, 0, Math.PI * 2); g.fillStyle = c.surf; g.fill();
@@ -1922,7 +1976,7 @@
     if (hi_i != null) {
       dot(hi_i, 5);
       const r = runs[hi_i];
-      chartTip(cv, x(hi_i), y(vals[hi_i]), `<b>${fmt(r.s)}</b>Run ${hi_i + 1} of ${runs.length}${r.d ? ' · ' + relTime(r.d) : ''}${r.a != null ? ' · ' + (r.a * 100).toFixed(1) + '% acc' : ''}`);
+      chartTip(cv, x(hi_i), y(vals[hi_i]), `<b>${m.f(vals[hi_i])}</b>Run ${hi_i + 1} of ${runs.length}${r.d ? ' · ' + relTime(r.d) : ''}${m === METRICS.s && r.a != null ? ' · ' + (r.a * 100).toFixed(1) + '% acc' : m !== METRICS.s ? ' · ' + fmt(r.s) : ''}`);
     } else {
       chartTip(cv);
     }
@@ -2096,6 +2150,7 @@
     } else {
       state.mouseDown = false;
       keys.clear();
+      setScope(false);
       if (state.phase === 'running' || state.phase === 'countdown') {
         state.prevPhase = state.phase;
         state.phase = 'paused';
@@ -2114,7 +2169,7 @@
   const inputGain = () => (rawInput === false ? settings.inputScale / WIN_SPEED[settings.winSpeed - 1] : 1);
   document.addEventListener('mousemove', (e) => {
     if (!isLocked()) return;
-    const k = (sf.active && sf.cur ? sf.cur : settings.sens * ((run && run.sensMul) || 1)) * yawPerCount() * DEG * inputGain();
+    const k = (sf.active && sf.cur ? sf.cur : settings.sens * ((run && run.sensMul) || 1)) * yawPerCount() * DEG * inputGain() * (scoped ? settings.scopedSens / scopeZoom : 1);
     yaw -= e.movementX * k;
     pitch = clamp(pitch - e.movementY * k, -89 * DEG, 89 * DEG);
     camera.rotation.set(pitch, yaw, 0);
@@ -2123,6 +2178,10 @@
   document.addEventListener('mousedown', (e) => {
     if (!isLocked()) {
       if (state.phase === 'starting' && e.target === canvas) requestLock();
+      return;
+    }
+    if (e.button === 2) {
+      if (state.phase === 'running' && run.weapon.scope) setScope(settings.aimMode === 'hold' ? true : !scoped);
       return;
     }
     if (e.button !== 0) return;
@@ -2137,7 +2196,10 @@
       run.cd = 0;
     }
   });
-  document.addEventListener('mouseup', (e) => { if (e.button === 0) state.mouseDown = false; });
+  document.addEventListener('mouseup', (e) => {
+    if (e.button === 0) state.mouseDown = false;
+    if (e.button === 2 && settings.aimMode === 'hold') setScope(false);
+  });
   document.addEventListener('contextmenu', (e) => { if (isLocked()) e.preventDefault(); });
 
   document.addEventListener('keydown', (e) => {
@@ -2198,6 +2260,7 @@
     };
     player.x = player.z = player.y = player.vy = player.vx = player.vz = 0;
     run.ammo = run.weapon.mag || 0;
+    setScope(false);
     // Sensitivity randomizer (Aim Lab-style): a small random change per run keeps practice varied.
     const sr = !fixed && !sc.noHistory ? settings.sensRandom : 0;
     run.sensMul = sr ? Math.round((1 + rand(-sr, sr) / 100) * 1000) / 1000 : 1;
@@ -2366,6 +2429,7 @@
     sfx.end();
     clearTargets();
     beam.visible = false;
+    setScope(false);
     if (isLocked()) document.exitPointerLock();
     show('hud', false);
     if (run.sc.noHistory) { sfRoundDone(); return; }
@@ -2456,13 +2520,13 @@
       : `avg (last 10) ${fmt(avg)} · ${score >= avg ? '+' : ''}${(((score - avg) / avg) * 100).toFixed(0)}%`;
 
     const pl = state.playlist, next = nextInPlaylist();
-    if (pl) pl.scores[pl.index] = { id: sc.id, name: sc.name, score, pb: prevPb };
+    if (pl) pl.scores[pl.index] = { id: sc.id, name: sc.name, score, pb: prevPb, avg: avgOf(prevRuns) };
     let plHtml = '';
     if (pl && next) {
       plHtml = `<span class="eyebrow">${esc(pl.pl.name)} · ${pl.index + 1} / ${pl.pl.items.length}</span>`;
     } else if (pl) {
       // Playlist finished: every scenario's score from this session against the PB it had going in.
-      plHtml = (pl.pl.benchmark ? benchmarkSummary(pl.scores) : '') + `<span class="eyebrow">${esc(pl.pl.name)}</span> <span class="pl-done">Playlist complete ✓</span><table class="pl-summary">` +
+      plHtml = (pl.pl.benchmark ? benchmarkSummary(pl.scores) : readiness(pl)) + `<span class="eyebrow">${esc(pl.pl.name)}</span> <span class="pl-done">Playlist complete ✓</span><table class="pl-summary">` +
         pl.scores.map((r) => {
           if (!r) return '';
           const d = r.pb == null ? null : r.score - r.pb;
@@ -2489,6 +2553,7 @@
     show('copyText', false);
     show('results', true);
     renderInsights(sc, w);
+    $('resTabs').innerHTML = trendTabs(allRuns.slice(-40));
     drawChart($('resChart'), allRuns.slice(-40));
   }
 
@@ -2578,6 +2643,36 @@
       ax: P.reduce((a, q) => a + Math.abs(q.x), 0) / n,           // sideways distance
     };
   }
+  // Warm-up check: guides suggest a short warm-up before ranked, so after a playlist compare each score
+  // with that scenario's usual (last-10 average) and say whether you're at your normal level yet.
+  function readiness(pl) {
+    const rs = pl.scores.filter((r) => r && r.avg > 0);
+    if (rs.length < 3) return '';
+    const ratios = rs.map((r) => r.score / r.avg), form = ratios.reduce((a, b) => a + b, 0) / ratios.length;
+    const worst = rs[ratios.indexOf(Math.min(...ratios))];
+    const p = Math.round(form * 100);
+    const [cls, verdict] = form >= 0.97 ? ['good', 'Warmed up. You’re at your normal level: queue ranked.']
+      : form >= 0.9 ? ['mid', `Almost there. Play one more round of ${worst.name} first.`]
+      : ['cold', 'Still cold. Run the playlist again, or keep your first ranked game calm.'];
+    return `<div class="ready ${cls}"><div class="ready-num"><b>${p}%</b><span>of your usual</span></div>
+      <div><span class="eyebrow">${pl.pl.id === 'valwarm' ? 'Warm-up check' : 'Today’s form'}</span><p>${esc(verdict)}</p></div></div>`;
+  }
+  // Plateau check (Aim Lab's advice: a plateau usually means one weak sub-skill, so train that for a
+  // few days): the last 10 runs are no better than the 10 before and the PB is more than 10 runs old.
+  function plateauInsight(sc) {
+    if (!sc.bench) return null;
+    const runs = history[histKey(sc)] || [];
+    if (runs.length < 20) return null;
+    const mean = (a) => a.reduce((x, r) => x + r.s, 0) / a.length;
+    const a = mean(runs.slice(-10)), b = mean(runs.slice(-20, -10));
+    let pbAt = 0;
+    runs.forEach((r, i) => { if (r.s >= runs[pbAt].s) pbAt = i; });
+    const age = runs.length - 1 - pbAt;
+    if (age < 10 || a > b * 1.02) return null;
+    let focus = 'another';
+    try { const r = buildRoutine(); focus = r.weak === sc.cat ? r.next : r.weak; } catch (e) { /* no stats yet */ }
+    return { kind: 'info', title: 'Plateau', text: `Your last 10 runs average ${fmt(Math.round(a))}, about the same as the 10 before (${fmt(Math.round(b))}), and your PB is ${age} runs old. A plateau usually means one weak skill is holding you back: spend a few days on ${focus} scenarios or play this one on Hard, then come back.` };
+  }
   // Session coach: aim training works best in short daily sessions, and scores that keep falling
   // within a session usually mean fatigue rather than a skill problem.
   const session = { secs: 0, runs: [] };
@@ -2594,7 +2689,7 @@
   }
   function renderInsights(sc, w) {
     const LABEL = { good: 'Strength', warn: 'Fix', info: 'Note' };
-    const list = aimInsights(sc, w), coach = sessionInsight();
+    const list = aimInsights(sc, w), coach = sessionInsight() || plateauInsight(sc);
     if (coach) { list.unshift(coach); list.length = Math.min(list.length, 3); }
     $('insightList').innerHTML = list.map((it) =>
       `<li class="ins ${it.kind}"><span class="ins-tag">${LABEL[it.kind]}</span><b>${esc(it.title)}</b><p>${esc(it.text)}</p></li>`).join('');
@@ -2614,6 +2709,7 @@
     sf.active = false;
     show('sensFinder', false);
     state.phase = 'menu';
+    setScope(false);
     state.playlist = null;
     state.daily = null;
     clearTargets();
@@ -2690,7 +2786,7 @@
       get player() { return player; },
       get customs() { return customs; },
       get sf() { return sf; },
-      get session() { return session; }, buildRoutine, withDifficulty, histKey, speedMatch, setLanguage, get loadCommunity() { return loadCommunity; }, get publishScenario() { return publishScenario; }, get comm() { return comm; }, get showSignIn() { return showSignIn; }, playFreeplay, toggleFav, editPlaylist, packSound, get boardOf() { return boardOf; }, get sbOn() { return !!SB; }, xpInfo, todayMinutes, showOnboarding, showShortcuts, showWhatsNew, closeModal, get modal() { return modal; }, VERSION, initCloud, cloudFlush, cloud, backupCode, restoreBackup, playerSpeed, movementError,
+      get session() { return session; }, buildRoutine, withDifficulty, histKey, speedMatch, setLanguage, readiness, plateauInsight, get history() { return history; }, setScope, get scoped() { return scoped; }, get scopeZoom() { return scopeZoom; }, metricsIn, trendTabs, get loadCommunity() { return loadCommunity; }, get publishScenario() { return publishScenario; }, get comm() { return comm; }, get showSignIn() { return showSignIn; }, playFreeplay, toggleFav, editPlaylist, packSound, get boardOf() { return boardOf; }, get sbOn() { return !!SB; }, xpInfo, todayMinutes, showOnboarding, showShortcuts, showWhatsNew, closeModal, get modal() { return modal; }, VERSION, initCloud, cloudFlush, cloud, backupCode, restoreBackup, playerSpeed, movementError,
       initAI, coachRunPrompt, coachPlanData,
       encodeCode, decodeCode, dailyScenario, todayKey, sanitizeParams, buildCustom, registerCustom,
       unregisterCustom(id) { const i = SCENARIOS.findIndex((x) => x.id === id); if (i >= 0) SCENARIOS.splice(i, 1); delete byId[id]; },
@@ -3221,7 +3317,7 @@ SCENARIOS: ${JSON.stringify(catalog())}`;
         ${!runs.length && benchFor(sc) ? `<div class="hero-chart ladder"><span class="eyebrow">Rank targets · ${runDuration(sc)}s</span>
           <div class="ladder-row">${RANKS.map((k) => `<div class="rung" title="${k.n}: ${fmt(Math.ceil(k.f * benchFor(sc)))}">${badge(k, 30)}<b>${k.n}</b><span>${fmt(Math.ceil(k.f * benchFor(sc)))}</span></div>`).join('')}</div>
           <canvas id="detailChart" hidden></canvas></div>`
-        : `<div class="hero-chart chart-wrap"><span class="eyebrow">Score history</span><canvas id="detailChart"></canvas></div>`}
+        : `<div class="hero-chart chart-wrap">${trendTabs(runs.slice(-40))}<canvas id="detailChart"></canvas></div>`}
         <div class="hero-actions">
           <button class="btn primary big" id="playSel"><svg><use href="#i-play"/></svg>PLAY <kbd>Enter</kbd></button>
           <button class="btn outline" id="freeSel" type="button" title="Untimed practice with slow motion. Nothing is saved.">FREEPLAY</button>

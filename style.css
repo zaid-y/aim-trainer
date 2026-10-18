@@ -1231,6 +1231,32 @@ input[type=range]::-moz-range-thumb { border-radius: 50%; transform: none; }
   .side { width: auto; margin: 8px 8px 0; padding: 10px 12px; }
 }
 
+/* Operator scope: a round sight with thin cross lines; everything outside the lens is black */
+#scope { display: none; position: fixed; inset: 0; pointer-events: none;
+  background: radial-gradient(circle at 50% 50%, transparent 0, transparent calc(min(46vh, 46vw) - 1px), rgba(0,0,0,.9) min(46vh, 46vw), #000 calc(min(46vh, 46vw) + 3px)); }
+#scope i { position: absolute; background: rgba(0,0,0,.85); }
+#scope .sh { left: 0; right: 0; top: 50%; height: 1px; }
+#scope .sv { top: 0; bottom: 0; left: 50%; width: 1px; }
+#scope b { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: #ff4655; box-shadow: 0 0 0 1px rgba(0,0,0,.6); }
+body.scoped #scope { display: block; }
+body.scoped #crosshair { visibility: hidden; }
+/* chart metric tabs (score / accuracy / reaction / speed match) */
+.trend-tabs { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.trend-tabs button { background: none; border: 1px solid var(--line-2, rgba(255,255,255,.12)); color: var(--muted); font: 600 11px var(--body); letter-spacing: .04em;
+  padding: 3px 9px; border-radius: 999px; cursor: pointer; min-height: 26px; }
+.trend-tabs button:hover { color: var(--ink, #fff); }
+.trend-tabs button.on { color: #fff; border-color: var(--accent); background: rgba(255,70,85,.16); }
+
+/* warm-up check after a playlist */
+.ready { display: flex; align-items: center; gap: 16px; padding: 12px 14px; margin-bottom: 12px; border: 1px solid var(--line-2, rgba(255,255,255,.12)); border-radius: 12px; background: rgba(255,255,255,.04); }
+.ready p { margin: 2px 0 0; }
+.ready-num { display: flex; flex-direction: column; min-width: 92px; }
+.ready-num b { font: 700 30px/1 var(--display); }
+.ready-num span { font-size: 12px; color: var(--muted); }
+.ready.good .ready-num b { color: #4fd18b; }
+.ready.mid .ready-num b { color: #f2c94c; }
+.ready.cold .ready-num b { color: #6fb3ff; }
+
 /* Thai: Rajdhani/Inter have no Thai letters, so use Kanit; Thai doesn't use capitals or wide tracking */
 html[lang="th"] { --display: "Kanit", "Rajdhani", "Segoe UI", sans-serif; --body: "Kanit", "Inter", "Segoe UI", sans-serif; }
 html[lang="th"] body { font-size: 14px; }

@@ -231,6 +231,11 @@
 
   // Scenario descriptions and tips (keyed by the English text in scenarios.js).
   Object.assign(TH, {
+    'Scoped sensitivity multiplier': 'ตัวคูณเซนส์ตอนส่องกล้อง', 'Operator scope (right mouse)': 'กล้อง Operator (คลิกขวา)', 'Toggle': 'กดสลับ', 'Hold': 'กดค้าง',
+    'Reaction': 'รีแอคชัน', 'Warm-up check': 'เช็กการวอร์มอัป', 'Today’s form': 'ฟอร์มวันนี้', 'of your usual': 'ของระดับปกติ', 'Plateau': 'ติดเพดาน',
+    'Warmed up. You’re at your normal level: queue ranked.': 'วอร์มอัปพร้อมแล้ว คุณอยู่ในระดับปกติ ลงแรงก์ได้เลย',
+    'Still cold. Run the playlist again, or keep your first ranked game calm.': 'ยังไม่ร้อน เล่นเพลย์ลิสต์อีกรอบ หรือเล่นเกมแรงก์แรกแบบใจเย็นๆ', 'Hold long angles with the Operator. Right-click to scope in (2.5× zoom): unscoped shots go wide. Keep the scope on the edge of a box and one-tap the bot as it peeks.': 'เฝ้ามุมไกลด้วย Operator คลิกขวาเพื่อส่องกล้อง (ซูม 2.5 เท่า) ยิงไม่ส่องกระสุนจะกระจาย วางกล้องไว้ที่ขอบกล่องแล้วยิงนัดเดียวตอนบอทโผล่',
+    'Scope in with right-click and park your crosshair on the edge of a box at head height. Let the peek walk into it.': 'คลิกขวาส่องกล้อง แล้ววางเป้าไว้ที่ขอบกล่องระดับหัว ปล่อยให้ศัตรูเดินเข้ามาในเป้าเอง',
     'Six small targets on one wall. Click them as fast and accurately as you can — the classic static-clicking benchmark.': 'เป้าเล็กหกเป้าบนกำแพง คลิกให้เร็วและแม่นที่สุด ฉากวัดระดับคลิกเป้านิ่งแบบคลาสสิก',
     'Three targets on a 5×5 grid. Pure speed: find the rhythm and never stop clicking.': 'สามเป้าบนตาราง 5×5 เน้นความเร็วล้วนๆ หาจังหวะแล้วคลิกไม่หยุด',
     'Six targets appear at once. Clear the whole wave and a new one spawns. Plan your path.': 'หกเป้าโผล่พร้อมกัน เคลียร์ให้หมดแล้วชุดใหม่จะเกิด วางแผนเส้นทางให้ดี',
@@ -282,6 +287,9 @@
   const N = '([\\d,.]+)';
   const RX = (src, flags) => new RegExp('^' + src + '$', flags);
   const TH_RX = [
+    [RX('Almost there\\. Play one more round of (.+) first\\.'), 'ใกล้แล้ว เล่น $1 อีกรอบก่อน'],
+    [RX(`Your last 10 runs average ${N}, about the same as the 10 before \\(${N}\\), and your PB is ${N} runs old\\. A plateau usually means one weak skill is holding you back: spend a few days on (\\w+) scenarios or play this one on Hard, then come back\\.`),
+      (m, a, b, n, c) => `10 รอบล่าสุดเฉลี่ย ${a} ใกล้เคียงกับ 10 รอบก่อนหน้า (${b}) และสถิติของคุณทำไว้ตั้งแต่ ${n} รอบที่แล้ว การติดเพดานมักเกิดจากทักษะด้านใดด้านหนึ่งที่ยังอ่อน ลองฝึกฉากหมวด ${c === 'another' ? 'อื่น' : cat(c)} สักสองสามวัน หรือเล่นฉากนี้แบบยาก แล้วค่อยกลับมา`],
     [RX(`${N} scenarios?`), '$1 ฉาก'], [RX(`${N} min`), '$1 นาที'], [RX(`${N} s`), '$1 วินาที'], [RX(`${N}s`), '$1 วิ'],
     [RX(`${N} targets?`), '$1 เป้า'], [RX(`${N} bots?`), '$1 บอท'], [RX(`${N} HP`), '$1 HP'], [RX(`${N}s lifetime`), 'อยู่ได้ $1 วิ'],
     [RX(`${N} hits?`), '$1 นัด'], [RX(`${N} m`), '$1 ม.'], [RX(`${N} m/s`), '$1 ม./วิ'], [RX(`${N} cm`), '$1 ซม.'], [RX(`${N} hours total`), 'รวม $1 ชั่วโมง'],

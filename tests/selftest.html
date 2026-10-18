@@ -111,6 +111,7 @@ function playScenario(id, { dt = 1 / 120, turnSpeed = 900, reaction = 0.14 } = {
   if (V.state.phase !== 'running') { rep.fails.push('did not start (phase ' + V.state.phase + ')'); return rep; }
   const w = V.run.weapon, seen = new Map();
   let clickCd = 0, holding = false, steps = 0;
+  if (w.unscopedErr) V.setScope(true);   // scoped-only weapons: aim down the scope like a player would
   try {
     while (V.state.phase === 'running' && steps++ < 100000) {
       const cam = V.camera;
@@ -123,7 +124,7 @@ function playScenario(id, { dt = 1 / 120, turnSpeed = 900, reaction = 0.14 } = {
         if (!seen.has(t)) seen.set(t, V.state.gameTime);
       }
       if (best && V.state.gameTime - seen.get(best) >= reaction) {
-        const k = V.settings.sens * 0.07 * DEG;
+        const k = V.settings.sens * 0.07 * DEG * (V.scoped ? V.settings.scopedSens / V.scopeZoom : 1);
         let dy = wrap(aim.ty - cam.rotation.y), dp = aim.tp - cam.rotation.x;
         const mag = Math.hypot(dy, dp), lim = turnSpeed * DEG * dt;
         if (mag > lim) { dy *= lim / mag; dp *= lim / mag; }
@@ -1144,6 +1145,38 @@ const FLOW = [
     D.querySelector('#nav [data-view=scenarios]').click();
     return [thNav === 'ฉากฝึก' && lang === 'th' && thStats === 'สถิติ' && /ความแม่นยำ/.test(thRow) && saved === 'th' && enNav === 'Scenarios' && enStats === 'Stats',
       `Thai nav "${thNav}" (lang=${lang}), stats "${thStats}", results have "ความแม่นยำ" ${/ความแม่นยำ/.test(thRow)}; saved ${saved}; back to English "${enNav}" / "${enStats}"`];
+  }],
+  ['Operator scope: right-click zooms 2.5x, lowers sensitivity, unscopes on exit; trend tabs', () => {
+    start('operator');
+    const fov0 = V.camera.fov, w = V.run.weapon;
+    const turn = () => { const y0 = V.camera.rotation.y; mouse('mousemove', { movementX: 100 }); return Math.abs(V.camera.rotation.y - y0); };
+    const d0 = turn();
+    mouse('mousedown', { button: 2 }); mouse('mouseup', { button: 2 });
+    const on = V.scoped, fov1 = V.camera.fov, d1 = turn();
+    mouse('mousedown', { button: 2 }); mouse('mouseup', { button: 2 });
+    const off = !V.scoped && Math.abs(V.camera.fov - fov0) < 1e-6;
+    mouse('mousedown', { button: 2 });
+    toMenu();
+    const reset = !V.scoped && !D.body.classList.contains('scoped');
+    const ratio = d1 / d0, zoomOk = Math.abs(Math.tan(fov1 * Math.PI / 360) * 2.5 - Math.tan(fov0 * Math.PI / 360)) < 1e-3;
+    const runs = [{ s: 100, a: 0.5, rt: 210 }, { s: 120, a: 0.6, rt: 190 }];
+    const tabs = V.trendTabs(runs), plain = V.metricsIn([{ s: 1 }, { s: 2 }]).join();
+    const ok = w.scope === 2.5 && on && zoomOk && Math.abs(ratio - 1 / 2.5) < 0.02 && off && reset && /data-trend="rt"/.test(tabs) && /data-trend="a"/.test(tabs) && plain === 's';
+    return [ok, `scope ${w.scope}x on ${on}, zoom ok ${zoomOk}, sens ratio ${ratio.toFixed(3)}, toggles off ${off}, reset on menu ${reset}; trend tabs ${(tabs.match(/data-trend="(\w+)"/g) || []).length}, score-only runs -> ${plain}`];
+  }],
+  ['Coach: plateau check and warm-up readiness after a playlist', () => {
+    const sc = V.SCENARIOS.find((x) => x.id === 'tilefrenzy'), key = V.histKey(sc), saved = V.history[key];
+    const mk = (arr) => arr.map((v, i) => ({ s: v, a: 0.9, d: i }));
+    V.history[key] = mk([...Array(5)].map((_, i) => 2690 + i * 5).concat([3000], [...Array(14)].map(() => 2700)));   // PB 14 runs ago, flat since
+    const flat = V.plateauInsight(sc);
+    V.history[key] = mk([...Array(10)].map(() => 2000).concat([...Array(10)].map((_, i) => 2400 + i * 40)));        // improving
+    const rising = V.plateauInsight(sc);
+    if (saved) V.history[key] = saved; else delete V.history[key];
+    const pl = (id, ratios) => ({ pl: { id, name: 'X' }, scores: ratios.map((r, i) => ({ name: 'S' + i, score: 1000 * r, avg: 1000 })) });
+    const warm = V.readiness(pl('valwarm', [1, 0.99, 1.02])), mid = V.readiness(pl('valwarm', [0.95, 0.88, 0.97])), cold = V.readiness(pl('clicking', [0.8, 0.85, 0.9])), few = V.readiness(pl('valwarm', [1, 1]));
+    const ok = flat && flat.title === 'Plateau' && /14 runs old/.test(flat.text) && !rising
+      && /ready good/.test(warm) && /Warm-up check/.test(warm) && /ready mid/.test(mid) && /round of S1/.test(mid) && /ready cold/.test(cold) && /Today’s form/.test(cold) && few === '';
+    return [ok, `plateau: ${flat ? flat.text.slice(0, 80) + '…' : 'none'}; improving -> ${rising ? 'flagged (bad)' : 'none'}; readiness warm/mid/cold ${/good/.test(warm)}/${/mid/.test(mid)}/${/cold/.test(cold)}, under 3 scenarios hidden ${few === ''}`];
   }],
   ['Debug storage is separate from real scores', () => {
     const real = W.localStorage.getItem('vat_history');

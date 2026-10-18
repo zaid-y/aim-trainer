@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&family=Kanit:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=66">
+  <link rel="stylesheet" href="style.css?v=68">
 </head>
 <body>
   <div id="boot" role="status" aria-live="polite">
@@ -88,6 +88,7 @@
       <div id="hudPb"></div>
     </div>
     <div id="hudInfo"><span id="hudFps">0 FPS</span> · <span id="hudRaw">raw input ?</span> · <kbd>WASD</kbd> move · <kbd>Space</kbd> jump · <kbd>R</kbd> restart · <kbd>Esc</kbd> pause</div>
+    <div id="scope" aria-hidden="true"><i class="sh"></i><i class="sv"></i><b></b></div>
     <canvas id="crosshair"></canvas>
     <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
     <div id="hudPops"></div>
@@ -351,6 +352,8 @@
               <div class="field"><span>Sensitivity scale</span><select data-set="sensGame" id="sensGame"></select></div>
               <div class="field"><span>Sensitivity</span><input type="number" data-set="sens" step="0.001" min="0.001"></div>
               <div class="field"><span>Mouse DPI</span><input type="number" data-set="dpi" step="50" min="100" max="32000"></div>
+              <div class="field"><span>Scoped sensitivity multiplier</span><input type="number" data-set="scopedSens" step="0.01" min="0.1" max="3"></div>
+              <div class="field"><span>Operator scope (right mouse)</span><select data-set="aimMode"><option value="toggle">Toggle</option><option value="hold">Hold</option></select></div>
               <div class="field"><span>Sensitivity randomizer</span>
                 <select data-set="sensRandom" data-num>
                   <option value="0">Off</option>
@@ -557,7 +560,7 @@
         <p class="ai-fine">Sends this run’s numbers and your settings to Claude, using your Claude account.</p>
       </div>
       <div class="chart-box">
-        <div class="chart-head"><span class="eyebrow">Score history</span><span class="eyebrow" id="resTrend"></span></div>
+        <div class="chart-head"><span id="resTabs"><span class="eyebrow">Score history</span></span><span class="eyebrow" id="resTrend"></span></div>
         <div class="chart-wrap"><canvas id="resChart"></canvas></div>
       </div>
       <input id="copyText" class="copy-text hidden" type="text" readonly aria-label="Result text to copy">
@@ -581,9 +584,9 @@
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__vatBoot &amp;&amp; window.__vatBoot.fail('The 3D engine didn’t load. Check your internet connection, then reload.')"></script>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-  <script src="config.js?v=66"></script>
-  <script src="i18n.js?v=66"></script>
-  <script src="scenarios.js?v=66"></script>
-  <script src="main.js?v=66"></script>
+  <script src="config.js?v=68"></script>
+  <script src="i18n.js?v=68"></script>
+  <script src="scenarios.js?v=68"></script>
+  <script src="main.js?v=68"></script>
 </body>
 </html>

@@ -124,6 +124,19 @@ window.SCENARIOS = [
     move: { type: 'strafe', speed: [1.5, 3.5], change: [0.5, 1.4], stopChance: 0.3, x: [-15, 15], accel: 10 },
   },
   {
+    id: 'opangles', bench: 6500, name: 'Operator Angles', cat: 'Reactive',
+    desc: 'Hold long angles with the Operator. Right-click to scope in (2.5× zoom): unscoped shots go wide. Keep the scope on the edge of a box and one-tap the bot as it peeks.',
+    tip: 'Scope in with right-click and park your crosshair on the edge of a box at head height. Let the peek walk into it.',
+    weapon: 'operatorScoped', targets: { count: 1, kind: 'bot', hp: 150, life: 1.5 }, respawnDelay: [0.6, 1.4], headBonus: 50, placeBonus: true,
+    cover: [
+      { x: -8, z: -20, w: 3, h: 2.4, d: 1.6 },
+      { x: 1, z: -27, w: 3.4, h: 2.4, d: 1.6 },
+      { x: 9, z: -23, w: 3, h: 2.4, d: 1.6 },
+    ],
+    spawn: { type: 'peek' },
+    move: { type: 'peek', speed: 5.4 },
+  },
+  {
     id: 'closerush', bench: 11000, name: 'Close Range Rush', cat: 'Dynamic',
     desc: 'Bots strafe hard at close range, like a rushing duelist. Fast tracking into one-taps.',
     weapon: 'vandal', targets: { count: 1, kind: 'bot', hp: 150 }, respawnDelay: 0.25, headBonus: 50,
